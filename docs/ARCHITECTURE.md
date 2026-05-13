@@ -166,35 +166,77 @@ This is a backend-only override; the agent layer never sees it.
 
 ## Data Storage Layout
 
-A single-tenant local research tool doesn't need MongoDB / Redis / cloud
-storage. Everything lives under two roots on disk:
+Storage is abstracted into two narrow interfaces — `KVStore` and
+`DocStore` — each backed by a pluggable backend chosen at boot:
+
+| Interface | Default backend | Optional backend | Used by |
+|-----------|-----------------|------------------|---------|
+| `KVStore` (TTL-aware key/value) | File (`~/.policy_agent/kv/`) | Redis (when `REDIS_URL` set) | Vendor cache (short-lived OHLCV / news / fundamentals lookups) |
+| `DocStore` (queryable JSON docs) | File (`~/.policy_agent/docs/`) | MongoDB (when `MONGODB_URL` set) | Analysis tasks/reports today; backtest runs + ETF holdings going forward |
+
+Layout in pure-file mode:
 
 ```
 ~/.policy_agent/
-├── cache/                          # vendor call cache (file-based)
-│   ├── core_stock_apis/            # get_stock_data — TTL 24h
-│   │   └── get_stock_data__<sha1>.json
-│   ├── technical_indicators/       # get_indicators — TTL 24h
-│   ├── fundamental_data/           # get_fundamentals + 3 statements + insider — TTL 24h
-│   └── news_data/                  # get_news + get_global_news — TTL 1h
-└── results/                        # analysis reports (one JSON per task)
-    └── <task_id>.json              # {"task": ..., "report": ...}
-
-~/.tradingagents/                   # upstream defaults; we don't fight these
-├── cache/                          # stockstats / yfinance intermediate cache
-├── logs/                           # results_dir from upstream graph
-└── memory/                         # TradingMemoryLog markdown decision log
-    └── trading_memory.md
+├── kv/                                 # KV store
+│   └── vendor_cache/                   # namespace
+│       └── <sha1-of-key>.json          # {value, stored_at, expires_at}
+└── docs/                               # Doc store
+    ├── analysis_tasks/
+    │   └── <sha1-of-_id>.json          # one file per task
+    ├── analysis_reports/
+    │   └── <sha1-of-_id>.json
+    ├── backtest_runs/                  # (future)
+    └── etf_holdings/                   # (future)
 ```
 
-### Why a single file-cache tier (not MongoDB + Redis)
+Layout when MongoDB+Redis are running (via `docker compose up -d`):
 
-The TradingAgents-CN ancestor shipped a 3-tier cache (MongoDB → Redis → file)
-solving problems we don't have: multi-tenancy, horizontal scale, shared
-state across processes. For a single user, the operational cost of
-maintaining two extra services dwarfs the marginal benefit over plain
-files. If we ever need real scale, swap `dataflows/cache.py` for a
-different backend — the agent layer never sees it.
+```
+Redis (db 0)            MongoDB (database "policy_agent")
+└── vendor_cache:*      ├── analysis_tasks
+                        ├── analysis_reports
+                        ├── backtest_runs    (future)
+                        └── etf_holdings     (future)
+
+~/.policy_agent/        # nothing here — both interfaces routed elsewhere
+```
+
+The agent + backend layers call `storage.kv()` / `storage.docs()`; the
+factory picks the right backend on first use and caches it. Switching
+between modes is a config change, not a code change.
+
+### Why two backends (and why optional)
+
+The original TradingAgents-CN shipped a hard dependency on MongoDB+Redis
+even though most of its code paths worked without them. We invert that:
+file backends are the default (zero install friction), and the optional
+backends activate when you opt in by adding `MONGODB_URL` / `REDIS_URL`
+to `.env`. This matters because:
+
+* **Backtest** loops will need to query "all runs for ticker X with
+  Sharpe > Y over date range Z" — MongoDB indices make that O(log n);
+  scanning JSON files would be O(n).
+* **ETF features** need point-in-time constituent / weight history —
+  thousands of small docs per ETF — also a query workload.
+* **Vendor cache during a backtest** can be hit hundreds of times for
+  the same OHLCV blob — Redis at 100k req/s shrugs, the file backend
+  starts to look slow.
+* **For LLM-driven single-stock analysis** (the v0.1 use case), the file
+  backend is plenty fast and avoids any infra setup.
+
+### Bringing up MongoDB + Redis
+
+```bash
+docker compose up -d mongodb redis
+# Add to .env:
+#   MONGODB_URL=mongodb://policyagent:changeme@127.0.0.1:27017/?authSource=admin
+#   REDIS_URL=redis://:changeme@127.0.0.1:6379/0
+# Restart the backend.
+```
+
+The backend logs `Storage backends: kv=RedisKVStore, docs=MongoDocStore`
+at startup so you can verify the swap took.
 
 ### What's cached vs. what isn't
 
@@ -231,11 +273,18 @@ bypassing the cache with `cache_enabled: False`.
 ### Inspecting / clearing the cache
 
 ```bash
-python -c "from tradingagents.dataflows import cache as c; print(c.stats())"
-# {'core_stock_apis': {'entries': 18, 'bytes': 412_000}, ...}
+# Per-namespace stats (file backend)
+python -c "from tradingagents import storage; print(storage.kv().stats())"
 
-python -c "from tradingagents.dataflows import cache as c; c.clear('get_news')"
-# Removes only news entries
+# Vendor cache only
+python -c "from tradingagents.dataflows import cache as c; print(c.stats())"
+
+# Wipe the vendor cache
+python -c "from tradingagents.dataflows import cache as c; c.clear()"
+
+# Which backend is active right now?
+python -c "from tradingagents import storage; print(storage.describe())"
+# {'kv': 'FileKVStore', 'docs': 'FileDocStore'}
 ```
 
 ## Known Gotchas

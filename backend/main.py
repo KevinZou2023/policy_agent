@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from tradingagents import storage
 
 from backend.api.routes import router
 from backend.services.analysis_runner import AnalysisRunner
@@ -17,22 +18,17 @@ from backend.services.task_store import TaskStore
 logger = logging.getLogger("policy_agent.backend")
 
 
-def _resolve_results_dir() -> Path:
-    explicit = os.getenv("POLICY_AGENT_RESULTS_DIR")
-    if explicit:
-        return Path(explicit)
-    home = Path(os.path.expanduser("~")) / ".policy_agent"
-    return home / "results"
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    results_dir = _resolve_results_dir()
-    logger.info("Loading task store from %s", results_dir)
-    store = TaskStore(results_dir=results_dir)
-    store.load_existing_reports()
+    backends = storage.describe()
+    logger.info("Storage backends: kv=%s, docs=%s", backends["kv"], backends["docs"])
+    store = TaskStore()
     app.state.task_store = store
     app.state.runner = AnalysisRunner(store)
+    # Mark previously-completed tasks as having a (sealed) runtime so
+    # subscribers reconnecting after a restart still get a clean done event.
+    for existing in store.list_recent(limit=200):
+        store.attach_runtime_for_recovered_task(existing.task_id)
     try:
         yield
     finally:
