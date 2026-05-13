@@ -167,6 +167,28 @@ venv.bak/
 # mkdocs documentation
 /site
 
+# ---- policy_agent fork additions ----
+# Frontend
+node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+*.local
+
+# Backend runtime artifacts
+~/.policy_agent/
+.policy_agent/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local task-store + cache directories if symlinked into repo
+results/
+cache/
+
 # mypy
 .mypy_cache/
 .dmypy.json

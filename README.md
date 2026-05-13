@@ -58,10 +58,13 @@ policy_agent/
 # 后端 + 核心 (Python 3.10+)
 cd E:\policy_agent
 pip install -e .
+# 国内网络访问 PyPI 慢时用清华镜像：
+#   pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 前端 (Node 18+)
 cd frontend
 npm install
+# 同理，国内可用淘宝镜像：npm install --registry=https://registry.npmmirror.com
 ```
 
 ### 2. 配置 API Key

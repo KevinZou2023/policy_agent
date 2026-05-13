@@ -164,6 +164,80 @@ state ourselves into `final_state`.
 
 This is a backend-only override; the agent layer never sees it.
 
+## Data Storage Layout
+
+A single-tenant local research tool doesn't need MongoDB / Redis / cloud
+storage. Everything lives under two roots on disk:
+
+```
+~/.policy_agent/
+├── cache/                          # vendor call cache (file-based)
+│   ├── core_stock_apis/            # get_stock_data — TTL 24h
+│   │   └── get_stock_data__<sha1>.json
+│   ├── technical_indicators/       # get_indicators — TTL 24h
+│   ├── fundamental_data/           # get_fundamentals + 3 statements + insider — TTL 24h
+│   └── news_data/                  # get_news + get_global_news — TTL 1h
+└── results/                        # analysis reports (one JSON per task)
+    └── <task_id>.json              # {"task": ..., "report": ...}
+
+~/.tradingagents/                   # upstream defaults; we don't fight these
+├── cache/                          # stockstats / yfinance intermediate cache
+├── logs/                           # results_dir from upstream graph
+└── memory/                         # TradingMemoryLog markdown decision log
+    └── trading_memory.md
+```
+
+### Why a single file-cache tier (not MongoDB + Redis)
+
+The TradingAgents-CN ancestor shipped a 3-tier cache (MongoDB → Redis → file)
+solving problems we don't have: multi-tenancy, horizontal scale, shared
+state across processes. For a single user, the operational cost of
+maintaining two extra services dwarfs the marginal benefit over plain
+files. If we ever need real scale, swap `dataflows/cache.py` for a
+different backend — the agent layer never sees it.
+
+### What's cached vs. what isn't
+
+| Layer | Cached | Why |
+|-------|--------|-----|
+| Vendor calls (`get_stock_data`, etc.) | Yes — file cache | Saves Tushare 积分 + AKShare round-trips on repeated analyses |
+| LLM responses | **No** | Each LLM call is part of the agent's reasoning; cache-hits would defeat the multi-step debate |
+| Final reports | Yes — JSON sidecar | The task store both serves the UI and replays history on backend restart |
+| Memory log (decision history) | Yes — markdown append-only | Upstream's `TradingMemoryLog` — enables deferred reflection on actual returns |
+
+### Cache key strategy
+
+`dataflows/cache.py` keys by `sha1(method + sorted-args + sorted-kwargs)`.
+This sits *above* `route_to_vendor`, so:
+
+- A successful Tushare call for `get_stock_data("600519", "2026-04-01", "2026-04-30")`
+  produces a cache entry that the **next call with the same args reads
+  directly**, regardless of whether Tushare or AKShare would serve it now.
+- Different args (different ticker, different date range) bypass the
+  cache entirely — no false hits.
+
+### Cache TTL philosophy
+
+| Category | TTL | Rationale |
+|----------|-----|-----------|
+| `core_stock_apis` | 24h | Past-date OHLCV is immutable; today's data updates intraday but EOD is fine |
+| `technical_indicators` | 24h | Derived from OHLCV |
+| `fundamental_data` | 24h | Quarterly updates; daily turnover for things like PE/PB ratios |
+| `news_data` | 1h | Most volatile signal — agents care about the latest |
+
+Configurable in `DEFAULT_CONFIG["cache_ttl_hours"]` or per-call by
+bypassing the cache with `cache_enabled: False`.
+
+### Inspecting / clearing the cache
+
+```bash
+python -c "from tradingagents.dataflows import cache as c; print(c.stats())"
+# {'core_stock_apis': {'entries': 18, 'bytes': 412_000}, ...}
+
+python -c "from tradingagents.dataflows import cache as c; c.clear('get_news')"
+# Removes only news entries
+```
+
 ## Known Gotchas
 
 1. **AKShare endpoints flap**: 财经 web endpoints (东财, 新浪, 腾讯) are

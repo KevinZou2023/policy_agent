@@ -106,6 +106,24 @@ DEFAULT_CONFIG = _apply_env_overrides({
     "tool_vendors": {
         # Example: "get_stock_data": "alpha_vantage",  # Override category default
     },
+    # ---- File cache for vendor calls (this fork) -----------------------
+    # When enabled, route_to_vendor checks ~/.policy_agent/cache/<category>/
+    # before hitting any vendor. Saves Tushare 积分 and AKShare round-trips
+    # on repeated analyses of the same ticker/date. Set False during
+    # development if you need fresh data on every call.
+    "cache_enabled": True,
+    # Override the cache directory; default is ~/.policy_agent/cache.
+    # Also overridable via POLICY_AGENT_VENDOR_CACHE_DIR env var.
+    "vendor_cache_dir": None,
+    # Per-category TTL in hours. Past-date OHLCV / financials never change,
+    # so we keep them fresh for a day; news is volatile and we re-fetch
+    # hourly so the agent always sees recent headlines.
+    "cache_ttl_hours": {
+        "core_stock_apis":      24,
+        "technical_indicators": 24,
+        "fundamental_data":     24,
+        "news_data":             1,
+    },
     # Benchmark for alpha calculation in the reflection layer.
     # ``benchmark_ticker`` (when set) overrides the suffix map for all
     # tickers; leave it None to use ``benchmark_map`` for auto-detection

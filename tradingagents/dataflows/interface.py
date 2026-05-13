@@ -271,27 +271,36 @@ def _build_vendor_chain(method: str, args, kwargs) -> list[str]:
 
 
 def route_to_vendor(method: str, *args, **kwargs):
-    """Route a method call to the appropriate vendor with fallback.
+    """Route a method call to the appropriate vendor with cache + fallback.
 
-    The vendor chain is composed by :func:`_build_vendor_chain`; we walk it
-    in order and return the first non-failing call. Various failure modes
-    are all treated as "try the next vendor":
-        * Tushare not configured (``TushareConfigError``) — common when the
-          user only has AKShare set up; skip silently.
-        * Tushare quota exhausted (``TushareQuotaError``) — endpoint above
-          the user's tier; warn once then skip.
-        * Alpha Vantage rate limit — skip (upstream behaviour).
-        * Generic exceptions from any vendor — log and skip.
+    Lookup order:
+        1. File cache (`dataflows.cache`) — keyed by (method, args, kwargs);
+           skips the entire vendor chain on hit.
+        2. Vendor chain composed by :func:`_build_vendor_chain` — try each
+           vendor in priority order, treating these as "try the next":
+             * ``TushareConfigError`` — user has no token; skip silently
+             * ``TushareQuotaError``   — endpoint above the user's tier;
+                                         warn once then skip
+             * ``AlphaVantageRateLimitError`` — skip (upstream behaviour)
+             * any other exception   — warn and skip
+        3. Successful results are written back to the cache for the
+           configured TTL (see ``cache_ttl_hours`` in DEFAULT_CONFIG).
 
-    We want graceful degradation rather than a hard failure because A-share
-    endpoints flap regularly and most users will have at least one healthy
-    vendor in the chain.
+    Graceful degradation matters here because A-share endpoints flap
+    regularly and most users will have at least one healthy vendor in
+    the chain.
     """
     import logging
+    from . import cache as _cache
     log = logging.getLogger(__name__)
 
     if method not in VENDOR_METHODS:
         raise ValueError(f"Method '{method}' not supported")
+
+    cached = _cache.load(method, args, kwargs)
+    if cached is not None:
+        log.debug("cache hit: %s", method)
+        return cached
 
     chain = _build_vendor_chain(method, args, kwargs)
     if not chain:
@@ -302,7 +311,7 @@ def route_to_vendor(method: str, *args, **kwargs):
         impl = VENDOR_METHODS[method][vendor]
         impl_func = impl[0] if isinstance(impl, list) else impl
         try:
-            return impl_func(*args, **kwargs)
+            result = impl_func(*args, **kwargs)
         except TushareConfigError as exc:
             # User hasn't set up Tushare — normal path, skip silently.
             last_exc = exc
@@ -323,6 +332,9 @@ def route_to_vendor(method: str, *args, **kwargs):
             )
             last_exc = exc
             continue
+        else:
+            _cache.store(method, args, kwargs, result)
+            return result
 
     raise RuntimeError(
         f"All vendors failed for '{method}' (chain={chain}): {last_exc}"
