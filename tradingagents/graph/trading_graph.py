@@ -194,16 +194,22 @@ class TradingAgentsGraph:
         """Pick the benchmark ticker for alpha calculation against ``ticker``.
 
         ``config["benchmark_ticker"]`` overrides everything when set; otherwise
-        the suffix map matches the ticker's exchange suffix (e.g. ``.T`` for
-        Tokyo). US-listed tickers without a dotted suffix fall through to the
-        empty-suffix entry (SPY by default). Unrecognised suffixes (including
-        US tickers with dots like ``BRK.B``) also fall back to the empty-suffix
-        entry, which is the right default because the alpha calculation works
-        in USD.
+        bare A-share codes (no suffix) use ``a_share_benchmark_ticker`` (CSI
+        300 by default), the suffix map matches the ticker's exchange suffix
+        (e.g. ``.T`` for Tokyo), and anything left falls through to the
+        empty-suffix entry (SPY by default).
         """
         explicit = self.config.get("benchmark_ticker")
         if explicit:
             return explicit
+
+        # A-share tickers carry no suffix, so check market detection first.
+        from tradingagents.dataflows.china.ticker_utils import Market, detect_market
+        if detect_market(ticker) == Market.A_SHARE:
+            a_share_default = self.config.get("a_share_benchmark_ticker")
+            if a_share_default:
+                return a_share_default
+
         benchmark_map = self.config.get("benchmark_map", {})
         ticker_upper = ticker.upper()
         for suffix, benchmark in benchmark_map.items():

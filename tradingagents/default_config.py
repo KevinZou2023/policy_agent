@@ -68,8 +68,10 @@ DEFAULT_CONFIG = _apply_env_overrides({
     # so a crashed run can resume from the last successful step.
     "checkpoint_enabled": False,
     # Output language for analyst reports and final decision
-    # Internal agent debate stays in English for reasoning quality
-    "output_language": "English",
+    # Internal agent debate stays in English for reasoning quality.
+    # Defaults to Simplified Chinese for the policy_agent fork (A-share focus);
+    # override via TRADINGAGENTS_OUTPUT_LANGUAGE=English for the original behavior.
+    "output_language": "Simplified Chinese",
     # Debate and discussion settings
     "max_debate_rounds": 1,
     "max_risk_discuss_rounds": 1,
@@ -90,12 +92,15 @@ DEFAULT_CONFIG = _apply_env_overrides({
         "oil commodities supply chain energy",
     ],
     # Data vendor configuration
-    # Category-level configuration (default for all tools in category)
+    # Category-level configuration (default for all tools in category).
+    # The router in dataflows/interface.py is also market-aware: A-share /
+    # Hong Kong tickers are routed to AKShare automatically regardless of
+    # this setting, so these defaults only apply to US-listed tickers.
     "data_vendors": {
-        "core_stock_apis": "yfinance",       # Options: alpha_vantage, yfinance
-        "technical_indicators": "yfinance",  # Options: alpha_vantage, yfinance
-        "fundamental_data": "yfinance",      # Options: alpha_vantage, yfinance
-        "news_data": "yfinance",             # Options: alpha_vantage, yfinance
+        "core_stock_apis": "yfinance",       # Options: alpha_vantage, yfinance, akshare
+        "technical_indicators": "yfinance",  # Options: alpha_vantage, yfinance, akshare
+        "fundamental_data": "yfinance",      # Options: alpha_vantage, yfinance, akshare
+        "news_data": "yfinance",             # Options: alpha_vantage, yfinance, akshare
     },
     # Tool-level configuration (takes precedence over category-level)
     "tool_vendors": {
@@ -116,6 +121,12 @@ DEFAULT_CONFIG = _apply_env_overrides({
         ".L":   "^FTSE",    # London (FTSE 100)
         ".TO":  "^GSPTSE",  # Toronto (TSX Composite)
         ".AX":  "^AXJO",    # Australia (ASX 200)
+        ".SS":  "000300.SS",  # Shanghai (CSI 300 via yfinance, used as alpha baseline)
+        ".SZ":  "000300.SS",  # Shenzhen (uses CSI 300 too)
         "":     "SPY",      # default for US-listed tickers (no suffix)
     },
+    # Bare 6-digit A-share tickers carry no suffix, so the benchmark_map
+    # above can't pick them up. The graph layer falls through to this key
+    # whenever ``detect_market(ticker) == Market.A_SHARE``.
+    "a_share_benchmark_ticker": "000300.SS",
 })

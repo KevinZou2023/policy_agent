@@ -1,276 +1,150 @@
-<p align="center">
-  <img src="assets/TauricResearch.png" style="width: 60%; height: auto;">
-</p>
+# Policy Agent
 
-<div align="center" style="line-height: 1;">
-  <a href="https://arxiv.org/abs/2412.20138" target="_blank"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2412.20138-B31B1B?logo=arxiv"/></a>
-  <a href="https://discord.com/invite/hk9PGKShPK" target="_blank"><img alt="Discord" src="https://img.shields.io/badge/Discord-TradingResearch-7289da?logo=discord&logoColor=white&color=7289da"/></a>
-  <a href="./assets/wechat.png" target="_blank"><img alt="WeChat" src="https://img.shields.io/badge/WeChat-TauricResearch-brightgreen?logo=wechat&logoColor=white"/></a>
-  <a href="https://x.com/TauricResearch" target="_blank"><img alt="X Follow" src="https://img.shields.io/badge/X-TauricResearch-white?logo=x&logoColor=white"/></a>
-  <br>
-  <a href="https://github.com/TauricResearch/" target="_blank"><img alt="Community" src="https://img.shields.io/badge/Join_GitHub_Community-TauricResearch-14C290?logo=discourse"/></a>
-</div>
+> 基于上游 [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) **v0.2.5** 的 A 股 / 港股适配版，附带 FastAPI 后端和 Vue 3 前端。
 
-<div align="center">
-  <!-- Keep these links. Translations will automatically update with the README. -->
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=de">Deutsch</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=es">Español</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=fr">français</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=ja">日本語</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=ko">한국어</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=pt">Português</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=ru">Русский</a> | 
-  <a href="https://www.readme-i18n.com/TauricResearch/TradingAgents?lang=zh">中文</a>
-</div>
+## 项目定位
 
----
+- **基线**：上游 v0.2.5 — Pydantic 结构化输出、抽象工具层、LangGraph checkpointer、5 档评级、grounded sentiment analyst，全部保留
+- **A 股能力**：新增 AKShare 数据提供商，按 ticker 自动路由（`000001` / `600519.SS` → AKShare；`AAPL` → yfinance）
+- **国产 LLM**：直接复用上游已支持的 `qwen-cn`、`glm-cn`、`deepseek`、`minimax-cn`，无需额外适配
+- **Web UI**：FastAPI（SSE 推送进度）+ Vue 3 + Element Plus，支持新建分析、查看实时进度、历史记录、配置编辑
 
-# TradingAgents: Multi-Agents LLM Financial Trading Framework
+## 目录结构
 
-## News
-- [2026-05] **TradingAgents v0.2.5** released with the grounded Sentiment Analyst, GPT-5.5 etc. model coverage, Qwen/GLM/MiniMax dual-region support, `TRADINGAGENTS_*` env-var configurability with API-key auto-detection, remote Ollama support, non-US alpha benchmarks, and ticker path-traversal hardening. See [CHANGELOG.md](CHANGELOG.md) for the full list.
-- [2026-04] **TradingAgents v0.2.4** released with structured-output agents (Research Manager, Trader, Portfolio Manager), LangGraph checkpoint resume, persistent decision log, DeepSeek/Qwen/GLM/Azure provider support, Docker, and a Windows UTF-8 encoding fix.
-- [2026-03] **TradingAgents v0.2.3** released with multi-language support, GPT-5.4 family models, unified model catalog, backtesting date fidelity, and proxy support.
-- [2026-03] **TradingAgents v0.2.2** released with GPT-5.4/Gemini 3.1/Claude 4.6 model coverage, five-tier rating scale, OpenAI Responses API, Anthropic effort control, and cross-platform stability.
-- [2026-02] **TradingAgents v0.2.0** released with multi-provider LLM support (GPT-5.x, Gemini 3.x, Claude 4.x, Grok 4.x) and improved system architecture.
-- [2026-01] **Trading-R1** [Technical Report](https://arxiv.org/abs/2509.11420) released, with [Terminal](https://github.com/TauricResearch/Trading-R1) expected to land soon.
-
-<div align="center">
-<a href="https://www.star-history.com/#TauricResearch/TradingAgents&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=TauricResearch/TradingAgents&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=TauricResearch/TradingAgents&type=Date" />
-   <img alt="TradingAgents Star History" src="https://api.star-history.com/svg?repos=TauricResearch/TradingAgents&type=Date" style="width: 80%; height: auto;" />
- </picture>
-</a>
-</div>
-
-> 🎉 **TradingAgents** officially released! We have received numerous inquiries about the work, and we would like to express our thanks for the enthusiasm in our community.
->
-> So we decided to fully open-source the framework. Looking forward to building impactful projects with you!
-
-<div align="center">
-
-🚀 [TradingAgents](#tradingagents-framework) | ⚡ [Installation & CLI](#installation-and-cli) | 🎬 [Demo](https://www.youtube.com/watch?v=90gr5lwjIho) | 📦 [Package Usage](#tradingagents-package) | 🤝 [Contributing](#contributing) | 📄 [Citation](#citation)
-
-</div>
-
-## TradingAgents Framework
-
-TradingAgents is a multi-agent trading framework that mirrors the dynamics of real-world trading firms. By deploying specialized LLM-powered agents: from fundamental analysts, sentiment experts, and technical analysts, to trader, risk management team, the platform collaboratively evaluates market conditions and informs trading decisions. Moreover, these agents engage in dynamic discussions to pinpoint the optimal strategy.
-
-<p align="center">
-  <img src="assets/schema.png" style="width: 100%; height: auto;">
-</p>
-
-> TradingAgents framework is designed for research purposes. Trading performance may vary based on many factors, including the chosen backbone language models, model temperature, trading periods, the quality of data, and other non-deterministic factors. [It is not intended as financial, investment, or trading advice.](https://tauric.ai/disclaimer/)
-
-Our framework decomposes complex trading tasks into specialized roles. This ensures the system achieves a robust, scalable approach to market analysis and decision-making.
-
-### Analyst Team
-- Fundamentals Analyst: Evaluates company financials and performance metrics, identifying intrinsic values and potential red flags.
-- Sentiment Analyst: Aggregates news headlines, StockTwits, and Reddit chatter into a single sentiment read to gauge short-term market mood.
-- News Analyst: Monitors global news and macroeconomic indicators, interpreting the impact of events on market conditions.
-- Technical Analyst: Utilizes technical indicators (like MACD and RSI) to detect trading patterns and forecast price movements.
-
-<p align="center">
-  <img src="assets/analyst.png" width="100%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-### Researcher Team
-- Comprises both bullish and bearish researchers who critically assess the insights provided by the Analyst Team. Through structured debates, they balance potential gains against inherent risks.
-
-<p align="center">
-  <img src="assets/researcher.png" width="70%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-### Trader Agent
-- Composes reports from the analysts and researchers to make informed trading decisions. It determines the timing and magnitude of trades based on comprehensive market insights.
-
-<p align="center">
-  <img src="assets/trader.png" width="70%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-### Risk Management and Portfolio Manager
-- Continuously evaluates portfolio risk by assessing market volatility, liquidity, and other risk factors. The risk management team evaluates and adjusts trading strategies, providing assessment reports to the Portfolio Manager for final decision.
-- The Portfolio Manager approves/rejects the transaction proposal. If approved, the order will be sent to the simulated exchange and executed.
-
-<p align="center">
-  <img src="assets/risk.png" width="70%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-## Installation and CLI
-
-### Installation
-
-Clone TradingAgents:
-```bash
-git clone https://github.com/TauricResearch/TradingAgents.git
-cd TradingAgents
+```
+policy_agent/
+├── tradingagents/              # 核心：基于上游 fork，仅 dataflows 层做 A 股扩展
+│   ├── agents/                 # 上游不动 — schemas / structured / 5-tier rating 全保留
+│   ├── dataflows/
+│   │   ├── china/              # ★ 新增：AKShare 提供商 + ticker 工具
+│   │   │   ├── ticker_utils.py
+│   │   │   ├── akshare_stock.py
+│   │   │   ├── akshare_fundamentals.py
+│   │   │   └── akshare_news.py
+│   │   ├── interface.py        # 修改：注册 akshare vendor + 市场感知路由
+│   │   └── ...                 # 上游 yfinance / alpha_vantage 不动
+│   ├── llm_clients/            # 上游：openai/anthropic/google/qwen-cn/glm-cn/deepseek/...
+│   ├── graph/
+│   │   └── trading_graph.py    # 微调：_resolve_benchmark 支持 A 股
+│   └── default_config.py       # 修改：output_language=Simplified Chinese, A 股基准
+├── backend/                    # ★ 新增：FastAPI 后端
+│   ├── main.py
+│   ├── api/routes.py           # /api/analysis/run, /api/analysis/{id}/stream (SSE), ...
+│   ├── services/
+│   │   ├── analysis_runner.py  # 在 worker 线程驱动 LangGraph stream
+│   │   └── task_store.py       # 内存 + JSON sidecar 持久化
+│   └── models/schemas.py
+├── frontend/                   # ★ 新增：Vue 3 + Vite + Element Plus
+│   ├── src/
+│   │   ├── views/              # AnalysisView / ReportView / HistoryView / ConfigView
+│   │   ├── components/         # AnalysisForm / ProgressTimeline / DecisionCard / MarkdownReport
+│   │   ├── stores/analysis.ts  # Pinia
+│   │   └── api/                # axios + EventSource
+│   ├── package.json
+│   └── vite.config.ts
+├── cli/                        # 上游 CLI 不动
+├── tests/                      # 上游测试
+├── docs/                       # ★ 新增：架构 + A 股集成说明
+├── pyproject.toml
+├── .env.example
+└── README.md
 ```
 
-Create a virtual environment in any of your favorite environment managers:
-```bash
-conda create -n tradingagents python=3.13
-conda activate tradingagents
+## 快速开始
+
+### 1. 安装依赖
+
+```powershell
+# 后端 + 核心 (Python 3.10+)
+cd E:\policy_agent
+pip install -e .
+
+# 前端 (Node 18+)
+cd frontend
+npm install
 ```
 
-Install the package and its dependencies:
-```bash
-pip install .
+### 2. 配置 API Key
+
+```powershell
+copy .env.example .env
+# 编辑 .env，至少填入一个 LLM 的 API Key
+# 推荐 A 股用户用 DeepSeek (性价比) + DASHSCOPE_CN_API_KEY (Qwen)
 ```
 
-### Docker
+### 3. 启动
 
-Alternatively, run with Docker:
-```bash
-cp .env.example .env  # add your API keys
-docker compose run --rm tradingagents
+打开两个终端：
+
+```powershell
+# 终端 1：后端 (FastAPI on :8000)
+python -m backend.main
 ```
 
-For local models with Ollama:
-```bash
-docker compose --profile ollama run --rm tradingagents-ollama
+```powershell
+# 终端 2：前端 (Vite dev server on :5173)
+cd frontend
+npm run dev
 ```
 
-### Required APIs
+浏览器打开 <http://localhost:5173> 即可。
 
-TradingAgents supports multiple LLM providers. Set the API key for your chosen provider:
+### 4. 运行第一次分析
+
+1. 在 "新建分析" 页输入股票代码：A 股直接用 6 位（如 `000001`、`600519`），或带后缀（`600519.SS`），港股用 `0700.HK`，美股用 `AAPL`
+2. 选日期、勾选启用的分析师、（可选）覆盖 LLM
+3. 点 "开始分析"，会跳到详情页看实时进度（SSE 推送）
+4. 完成后看决策卡片 + 各分析师报告
+
+## 与原 TradingAgents-CN 的差异
+
+| 维度 | TradingAgents-CN v1.0.x | Policy Agent (本项目) |
+|---|---|---|
+| 上游基线 | v0.1.x（旧） | v0.2.5（最新） |
+| 决策输出 | 自由文本 + LLM 二次解析 | Pydantic 结构化输出（`PortfolioDecision`） |
+| 评级粒度 | 3 档（买入/持有/卖出） | 5 档（Buy/Overweight/Hold/Underweight/Sell） |
+| 工具架构 | `Toolkit.get_china_stock_data` 等 vendor-specific 方法 | 抽象 `get_stock_data` + ticker 自动路由 vendor |
+| Memory | ChromaDB 向量检索 | `TradingMemoryLog`（自动反思真实回报） |
+| 信号处理 | 13 条正则 + LLM 二次调用 + `_smart_price_estimation` 编价格 | 单条正则解析稳定 markdown 头 |
+| 防御代码 | `tool_call_count` 死循环修复、强制工具调用、retry+default fallback | 无 — 结构化输出 + bind_structured fallback 把这些消化掉 |
+| 后端 | Streamlit + FastAPI（混合） | 纯 FastAPI |
+| 前端 | Vue 2 + 旧版 Element | Vue 3 + Vite + Element Plus + TypeScript |
+
+## 开发笔记
+
+### 上游同步
 
 ```bash
-export OPENAI_API_KEY=...          # OpenAI (GPT)
-export GOOGLE_API_KEY=...          # Google (Gemini)
-export ANTHROPIC_API_KEY=...       # Anthropic (Claude)
-export XAI_API_KEY=...             # xAI (Grok)
-export DEEPSEEK_API_KEY=...        # DeepSeek
-export DASHSCOPE_API_KEY=...       # Qwen — International (dashscope-intl.aliyuncs.com)
-export DASHSCOPE_CN_API_KEY=...    # Qwen — China (dashscope.aliyuncs.com)
-export ZHIPU_API_KEY=...           # GLM via Z.AI (international)
-export ZHIPU_CN_API_KEY=...        # GLM via BigModel (China, open.bigmodel.cn)
-export MINIMAX_API_KEY=...         # MiniMax — Global (api.minimax.io, M2.x, 204K ctx)
-export MINIMAX_CN_API_KEY=...      # MiniMax — China (api.minimaxi.com, M2.x, 204K ctx)
-export OPENROUTER_API_KEY=...      # OpenRouter
-export ALPHA_VANTAGE_API_KEY=...   # Alpha Vantage
+# 上游 remote 已配好（policy-agent-main 是项目分支，main 镜像上游）
+git fetch upstream
+git log upstream/main --oneline | head
+# 选择性 cherry-pick 或 merge
+git merge upstream/main
 ```
 
-For enterprise providers (e.g. Azure OpenAI, AWS Bedrock), copy `.env.enterprise.example` to `.env.enterprise` and fill in your credentials.
-
-For local models, configure Ollama with `llm_provider: "ollama"`. The default endpoint is `http://localhost:11434/v1`; set `OLLAMA_BASE_URL` to point at a remote `ollama-serve`. Pull models with `ollama pull <name>`, and pick "Custom model ID" in the CLI for any model not listed by default.
-
-Alternatively, copy `.env.example` to `.env` and fill in your keys:
-```bash
-cp .env.example .env
-```
-
-### CLI Usage
-
-Launch the interactive CLI:
-```bash
-tradingagents          # installed command
-python -m cli.main     # alternative: run directly from source
-```
-You will see a screen where you can select your desired tickers, analysis date, LLM provider, research depth, and more.
-
-<p align="center">
-  <img src="assets/cli/cli_init.png" width="100%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-An interface will appear showing results as they load, letting you track the agent's progress as it runs.
-
-<p align="center">
-  <img src="assets/cli/cli_news.png" width="100%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-<p align="center">
-  <img src="assets/cli/cli_transaction.png" width="100%" style="display: inline-block; margin: 0 2%;">
-</p>
-
-## TradingAgents Package
-
-### Implementation Details
-
-We built TradingAgents with LangGraph to ensure flexibility and modularity. The framework supports multiple LLM providers: OpenAI, Google, Anthropic, xAI, DeepSeek, Qwen (Alibaba DashScope, international and China endpoints), GLM (Zhipu), MiniMax (global + China), OpenRouter, Ollama for local models, and Azure OpenAI for enterprise.
-
-### Python Usage
-
-To use TradingAgents inside your code, you can import the `tradingagents` module and initialize a `TradingAgentsGraph()` object. The `.propagate()` function will return a decision. You can run `main.py`, here's also a quick example:
-
-```python
-from tradingagents.graph.trading_graph import TradingAgentsGraph
-from tradingagents.default_config import DEFAULT_CONFIG
-
-ta = TradingAgentsGraph(debug=True, config=DEFAULT_CONFIG.copy())
-
-# forward propagate
-_, decision = ta.propagate("NVDA", "2026-01-15")
-print(decision)
-```
-
-You can also adjust the default configuration to set your own choice of LLMs, debate rounds, etc.
-
-```python
-from tradingagents.graph.trading_graph import TradingAgentsGraph
-from tradingagents.default_config import DEFAULT_CONFIG
-
-config = DEFAULT_CONFIG.copy()
-config["llm_provider"] = "openai"        # openai, google, anthropic, xai, deepseek, qwen, qwen-cn, glm, glm-cn, minimax, minimax-cn, openrouter, ollama, azure
-config["deep_think_llm"] = "gpt-5.4"     # Model for complex reasoning
-config["quick_think_llm"] = "gpt-5.4-mini" # Model for quick tasks
-config["max_debate_rounds"] = 2
-
-ta = TradingAgentsGraph(debug=True, config=config)
-_, decision = ta.propagate("NVDA", "2026-01-15")
-print(decision)
-```
-
-See `tradingagents/default_config.py` for all configuration options.
-
-## Persistence and Recovery
-
-TradingAgents persists two kinds of state across runs.
-
-### Decision log
-
-The decision log is always on. Each completed run appends its decision to `~/.tradingagents/memory/trading_memory.md`. On the next run for the same ticker, TradingAgents fetches the realised return (raw and alpha vs SPY), generates a one-paragraph reflection, and injects the most recent same-ticker decisions plus recent cross-ticker lessons into the Portfolio Manager prompt, so each analysis carries forward what worked and what didn't.
-
-Override the path with `TRADINGAGENTS_MEMORY_LOG_PATH`.
-
-### Checkpoint resume
-
-Checkpoint resume is opt-in via `--checkpoint`. When enabled, LangGraph saves state after each node so a crashed or interrupted run resumes from the last successful step instead of starting over. On a resume run you will see `Resuming from step N for <TICKER> on <date>` in the logs; on a new run you will see `Starting fresh`. Checkpoints are cleared automatically on successful completion.
-
-Per-ticker SQLite databases live at `~/.tradingagents/cache/checkpoints/<TICKER>.db` (override the base with `TRADINGAGENTS_CACHE_DIR`). Use `--clear-checkpoints` to reset all of them before a run.
+### A 股数据测试
 
 ```bash
-tradingagents analyze --checkpoint           # enable for this run
-tradingagents analyze --clear-checkpoints    # reset before running
+python -c "from tradingagents.dataflows.china.akshare_stock import get_stock_data; print(get_stock_data('000001', '2026-04-01', '2026-04-30')[:500])"
 ```
 
-```python
-config = DEFAULT_CONFIG.copy()
-config["checkpoint_enabled"] = True
-ta = TradingAgentsGraph(config=config)
-_, decision = ta.propagate("NVDA", "2026-01-15")
+### Vendor 路由调试
+
+```bash
+python -c "from tradingagents.dataflows.interface import _build_vendor_chain; print(_build_vendor_chain('get_stock_data', ('600519',), {})); print(_build_vendor_chain('get_stock_data', ('AAPL',), {}))"
 ```
 
-## Contributing
+## 已知限制 / Roadmap
 
-We welcome contributions from the community! Whether it's fixing a bug, improving documentation, or suggesting a new feature, your input helps make this project better. If you are interested in this line of research, please consider joining our open-source financial AI research community [Tauric Research](https://tauric.ai/).
+- [ ] AKShare 个别端点偶尔限流，目前已加 3 次指数退避重试，但极端情况可能仍失败 — 需要更智能的多源 fallback（tushare / baostock）
+- [ ] Memory log 的 `_resolve_pending_entries` 用 yfinance 拉历史回报，A 股需切到 AKShare（reflection 层尚未适配）
+- [ ] 前端尚未支持批量分析、自选股管理（这些是 v0.2 功能）
+- [ ] 报告导出（PDF / Word）未实现 — 浏览器打印或浏览器扩展 Markdown 导出可临时替代
 
-Past contributions, including code, design feedback, and bug reports, are credited per release in [`CHANGELOG.md`](CHANGELOG.md).
+## 许可证
 
-## Citation
+继承上游 Apache 2.0。详见 [LICENSE](LICENSE)。
 
-Please reference our work if you find *TradingAgents* provides you with some help :)
+## 致谢
 
-```
-@misc{xiao2025tradingagentsmultiagentsllmfinancial,
-      title={TradingAgents: Multi-Agents LLM Financial Trading Framework}, 
-      author={Yijia Xiao and Edward Sun and Di Luo and Wei Wang},
-      year={2025},
-      eprint={2412.20138},
-      archivePrefix={arXiv},
-      primaryClass={q-fin.TR},
-      url={https://arxiv.org/abs/2412.20138}, 
-}
-```
+感谢 [Tauric Research](https://github.com/TauricResearch) 的 TradingAgents 项目；感谢 [AKShare](https://github.com/akfamily/akshare) 提供免费开放的 A 股数据接口。
