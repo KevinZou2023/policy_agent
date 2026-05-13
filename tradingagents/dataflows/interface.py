@@ -24,7 +24,7 @@ from .alpha_vantage import (
 )
 from .alpha_vantage_common import AlphaVantageRateLimitError
 
-# A-share / HK provider (AKShare)
+# A-share / HK provider (AKShare) — free, scrapes public endpoints
 from .china.akshare_stock import (
     get_stock_data as get_akshare_stock,
     get_indicators as get_akshare_indicators,
@@ -40,6 +40,23 @@ from .china.akshare_news import (
     get_news as get_akshare_news,
     get_global_news as get_akshare_global_news,
 )
+# A-share provider (Tushare Pro) — paid quota, primary when token configured
+from .china.tushare_stock import (
+    get_stock_data as get_tushare_stock,
+    get_indicators as get_tushare_indicators,
+)
+from .china.tushare_fundamentals import (
+    get_fundamentals as get_tushare_fundamentals,
+    get_balance_sheet as get_tushare_balance_sheet,
+    get_cashflow as get_tushare_cashflow,
+    get_income_statement as get_tushare_income_statement,
+    get_insider_transactions as get_tushare_insider_transactions,
+)
+from .china.tushare_news import (
+    get_news as get_tushare_news,
+    get_global_news as get_tushare_global_news,
+)
+from .china._tushare_common import TushareConfigError, TushareQuotaError
 from .china.ticker_utils import Market, detect_market
 
 # Configuration and routing logic
@@ -79,58 +96,68 @@ TOOLS_CATEGORIES = {
 }
 
 VENDOR_LIST = [
+    "tushare",
+    "akshare",
     "yfinance",
     "alpha_vantage",
-    "akshare",
 ]
 
 # Mapping of methods to their vendor-specific implementations
 VENDOR_METHODS = {
     # core_stock_apis
     "get_stock_data": {
+        "tushare": get_tushare_stock,
         "alpha_vantage": get_alpha_vantage_stock,
         "yfinance": get_YFin_data_online,
         "akshare": get_akshare_stock,
     },
     # technical_indicators
     "get_indicators": {
+        "tushare": get_tushare_indicators,
         "alpha_vantage": get_alpha_vantage_indicator,
         "yfinance": get_stock_stats_indicators_window,
         "akshare": get_akshare_indicators,
     },
     # fundamental_data
     "get_fundamentals": {
+        "tushare": get_tushare_fundamentals,
         "alpha_vantage": get_alpha_vantage_fundamentals,
         "yfinance": get_yfinance_fundamentals,
         "akshare": get_akshare_fundamentals,
     },
     "get_balance_sheet": {
+        "tushare": get_tushare_balance_sheet,
         "alpha_vantage": get_alpha_vantage_balance_sheet,
         "yfinance": get_yfinance_balance_sheet,
         "akshare": get_akshare_balance_sheet,
     },
     "get_cashflow": {
+        "tushare": get_tushare_cashflow,
         "alpha_vantage": get_alpha_vantage_cashflow,
         "yfinance": get_yfinance_cashflow,
         "akshare": get_akshare_cashflow,
     },
     "get_income_statement": {
+        "tushare": get_tushare_income_statement,
         "alpha_vantage": get_alpha_vantage_income_statement,
         "yfinance": get_yfinance_income_statement,
         "akshare": get_akshare_income_statement,
     },
     # news_data
     "get_news": {
+        "tushare": get_tushare_news,
         "alpha_vantage": get_alpha_vantage_news,
         "yfinance": get_news_yfinance,
         "akshare": get_akshare_news,
     },
     "get_global_news": {
+        "tushare": get_tushare_global_news,
         "yfinance": get_global_news_yfinance,
         "alpha_vantage": get_alpha_vantage_global_news,
         "akshare": get_akshare_global_news,
     },
     "get_insider_transactions": {
+        "tushare": get_tushare_insider_transactions,
         "alpha_vantage": get_alpha_vantage_insider_transactions,
         "yfinance": get_yfinance_insider_transactions,
         "akshare": get_akshare_insider_transactions,
@@ -141,13 +168,17 @@ VENDOR_METHODS = {
 # Default vendor preference per market. The router consults this map first
 # (when a ticker is identifiable in the args), then falls back to the
 # configured ``data_vendors`` / ``tool_vendors`` chain. This is what makes
-# ``get_stock_data("000001", ...)`` automatically hit AKShare without the
-# caller having to set vendor config.
+# ``get_stock_data("000001", ...)`` automatically hit Tushare → AKShare
+# → yfinance without the caller having to set vendor config.
+#
+# Tushare Pro leads for A-share when ``TUSHARE_TOKEN`` is configured;
+# AKShare is the free fallback (and steps in automatically when Tushare
+# is unconfigured / out of quota / rate-limited).
 MARKET_VENDOR_PREFERENCE = {
-    Market.A_SHARE: ["akshare", "yfinance"],          # yfinance has .SS/.SZ as last resort
+    Market.A_SHARE:   ["tushare", "akshare", "yfinance"],
     Market.HONG_KONG: ["akshare", "yfinance"],
-    Market.US: ["yfinance", "alpha_vantage"],
-    Market.OTHER: ["yfinance", "alpha_vantage"],
+    Market.US:        ["yfinance", "alpha_vantage"],
+    Market.OTHER:     ["yfinance", "alpha_vantage"],
 }
 
 
@@ -243,11 +274,22 @@ def route_to_vendor(method: str, *args, **kwargs):
     """Route a method call to the appropriate vendor with fallback.
 
     The vendor chain is composed by :func:`_build_vendor_chain`; we walk it
-    in order and return the first non-failing call. Rate-limit errors and
-    plain exceptions are both treated as "try the next vendor" because the
-    A-share endpoints AKShare scrapes flap regularly and we want graceful
-    degradation rather than a hard failure.
+    in order and return the first non-failing call. Various failure modes
+    are all treated as "try the next vendor":
+        * Tushare not configured (``TushareConfigError``) — common when the
+          user only has AKShare set up; skip silently.
+        * Tushare quota exhausted (``TushareQuotaError``) — endpoint above
+          the user's tier; warn once then skip.
+        * Alpha Vantage rate limit — skip (upstream behaviour).
+        * Generic exceptions from any vendor — log and skip.
+
+    We want graceful degradation rather than a hard failure because A-share
+    endpoints flap regularly and most users will have at least one healthy
+    vendor in the chain.
     """
+    import logging
+    log = logging.getLogger(__name__)
+
     if method not in VENDOR_METHODS:
         raise ValueError(f"Method '{method}' not supported")
 
@@ -261,14 +303,25 @@ def route_to_vendor(method: str, *args, **kwargs):
         impl_func = impl[0] if isinstance(impl, list) else impl
         try:
             return impl_func(*args, **kwargs)
+        except TushareConfigError as exc:
+            # User hasn't set up Tushare — normal path, skip silently.
+            last_exc = exc
+            continue
+        except TushareQuotaError as exc:
+            log.warning(
+                "Tushare quota exhausted for %s; falling through to next vendor: %s",
+                method, exc,
+            )
+            last_exc = exc
+            continue
         except AlphaVantageRateLimitError as exc:
             last_exc = exc
             continue
         except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "Vendor %s failed for %s, trying next: %s", vendor, method, exc,
+            )
             last_exc = exc
-            # Only the AKShare path raises generic errors; for the other
-            # vendors a non-rate-limit exception is real and we'd rather
-            # keep walking the chain than hide it.
             continue
 
     raise RuntimeError(

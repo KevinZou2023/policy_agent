@@ -124,6 +124,25 @@ def normalize_for_hk(ticker: str) -> str:
     return m.group("code").zfill(5)
 
 
+def normalize_for_tushare(ticker: str) -> str:
+    """Convert an A-share ticker to Tushare's ``<code>.SH|.SZ|.BJ`` format.
+
+    Tushare differs from yfinance: Shanghai uses ``.SH`` (not ``.SS``).
+    """
+    market = detect_market(ticker)
+    if market != Market.A_SHARE:
+        raise ValueError(f"Not an A-share ticker: {ticker!r}")
+    code = normalize_for_akshare(ticker)
+    head = code[0]
+    if head in ("6", "9"):
+        return f"{code}.SH"
+    if head in ("0", "2", "3"):
+        return f"{code}.SZ"
+    if head in ("4", "8"):
+        return f"{code}.BJ"
+    raise ValueError(f"Cannot map A-share code {code!r} to Tushare suffix")
+
+
 def benchmark_for_market(market: Market) -> str:
     """Return the index ticker used as the alpha benchmark for ``market``.
 
@@ -144,5 +163,6 @@ __all__ = [
     "normalize_for_akshare",
     "normalize_for_yfinance",
     "normalize_for_hk",
+    "normalize_for_tushare",
     "benchmark_for_market",
 ]
