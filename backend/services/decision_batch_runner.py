@@ -355,7 +355,26 @@ class DecisionBatchRunner:
             trade_date=trade_date,
             final_trade_decision=decision_text,
         )
-        return _extract_rating(decision_text), decision_text
+
+        rating = _extract_rating(decision_text)
+
+        # Hard policy gate on the final rating (PIT-safe per trade_date).
+        # Passes through unchanged when POLICY_GATE_ENABLED=0, the policy_gate
+        # package isn't installed, the events file is missing, or the ticker has
+        # no A-share industry mapping — so existing behaviour is preserved.
+        if rating:
+            from tradingagents.integrations.policy_gate_advisor import apply_to_final_signal
+
+            gated, adj = apply_to_final_signal(rating, ticker, trade_date)
+            if adj is not None and gated != rating:
+                logger.info(
+                    "policy_gate: %s %s rating %s -> %s (x%.2f, %s)",
+                    ticker, trade_date, rating, gated,
+                    adj.get("confidence_multiplier", 1.0), adj.get("reason", ""),
+                )
+            rating = gated
+
+        return rating, decision_text
 
 
 # ---------------------------------------------------------------------------
