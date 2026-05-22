@@ -75,9 +75,17 @@ def get_tushare_pro():
         return _pro
 
 
-# Tushare returns specific error messages for permission failures;
-# ``抱歉, 您没有访问该接口的权限`` and ``积分不足`` are the two common ones.
-_PERMISSION_MARKERS = ("权限", "积分", "permission", "membership")
+# Tushare returns various Chinese error messages for "this endpoint
+# isn't available to your tier" — gather the markers we've seen so the
+# router treats them as quota errors (skip + warn once) instead of
+# retrying. None of these will fix themselves at runtime.
+_PERMISSION_MARKERS = (
+    "权限",          # 抱歉, 您没有访问该接口的权限
+    "积分",          # 积分不足
+    "接口",          # 请指定正确的接口名 (endpoint not enabled for tier)
+    "permission",
+    "membership",
+)
 
 
 def ts_call(fn: Callable[[], T], *, attempts: int = 2, backoff_seconds: float = 1.0) -> T:

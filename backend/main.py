@@ -11,8 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from tradingagents import storage
 
+from backend.api.backtest import router as backtest_router
+from backend.api.etf import router as etf_router
+from backend.api.research import router as research_router
 from backend.api.routes import router
 from backend.services.analysis_runner import AnalysisRunner
+from backend.services.decision_batch_runner import BatchJobStore, DecisionBatchRunner
 from backend.services.task_store import TaskStore
 
 logger = logging.getLogger("policy_agent.backend")
@@ -20,11 +24,19 @@ logger = logging.getLogger("policy_agent.backend")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
     backends = storage.describe()
     logger.info("Storage backends: kv=%s, docs=%s", backends["kv"], backends["docs"])
     store = TaskStore()
+    # Bind the FastAPI loop so worker threads can call_soon_threadsafe()
+    # into the SSE event queue (asyncio.get_event_loop() fails in non-main
+    # threads on 3.12+).
+    store.attach_event_loop(asyncio.get_running_loop())
     app.state.task_store = store
     app.state.runner = AnalysisRunner(store)
+    # Batch runner — long-running historical replays writing into daily_decisions.
+    app.state.batch_store = BatchJobStore()
+    app.state.batch_runner = DecisionBatchRunner(app.state.batch_store)
     # Mark previously-completed tasks as having a (sealed) runtime so
     # subscribers reconnecting after a restart still get a clean done event.
     for existing in store.list_recent(limit=200):
@@ -57,6 +69,9 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(router)
+    app.include_router(etf_router)
+    app.include_router(research_router)
+    app.include_router(backtest_router)
 
     @app.get("/healthz")
     async def healthz():

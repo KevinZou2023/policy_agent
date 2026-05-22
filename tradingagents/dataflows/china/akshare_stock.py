@@ -176,20 +176,31 @@ def get_indicators(
 
     # stockstats expects lowercase column names.
     df = df.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close", "Volume": "volume"})
-    df["date"] = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
+    df["Date"] = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
     sdf = wrap(df)
-    sdf[indicator]  # trigger computation
+    sdf[indicator]  # trigger computation; mutates sdf in place
 
+    # Iterate via iterrows() rather than ``sdf[["Date", indicator]]`` —
+    # stockstats overrides ``__getitem__`` to parse column names as
+    # indicator specs, so a multi-column subscript with "date" raises
+    # "Invalid number of return arguments after parsing column name: 'date'".
+    # ``iterrows()`` returns plain Series and bypasses that override.
     window_start = (end_date_dt - relativedelta(days=look_back_days)).strftime("%Y-%m-%d")
-    series = sdf[["date", indicator]].dropna()
-    series = series[(series["date"] >= window_start) & (series["date"] <= fetch_end)]
+    samples: list[tuple[str, float]] = []
+    for _, row in sdf.iterrows():
+        date_str = row["Date"]
+        value = row[indicator]
+        if pd.isna(value):
+            continue
+        if window_start <= date_str <= fetch_end:
+            samples.append((date_str, float(value)))
 
-    if series.empty:
+    if not samples:
         return empty_response(
             f"No valid {indicator} samples between {window_start} and {fetch_end}."
         )
 
-    body = "\n".join(f"{row['date']}: {row[indicator]:.4f}" for _, row in series.iterrows())
+    body = "\n".join(f"{d}: {v:.4f}" for d, v in samples)
     return (
         f"## {indicator} values for {symbol} from {window_start} to {fetch_end}:\n\n"
         f"{body}\n\n"

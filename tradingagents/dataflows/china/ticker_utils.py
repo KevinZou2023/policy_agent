@@ -31,16 +31,19 @@ _HK_RE = re.compile(r"^(?P<code>\d{4,5})\.HK$", re.IGNORECASE)
 def _classify_six_digit(code: str) -> Market:
     """Classify a bare 6-digit Chinese code by its leading digits.
 
-    Rules follow the SSE/SZSE/BSE board prefixes:
+    Stocks:
       - 60xxxx, 68xxxx, 688xxx, 900xxx → Shanghai
       - 00xxxx, 30xxxx, 200xxx → Shenzhen
       - 4xxxxx, 8xxxxx → Beijing (NEEQ / BSE)
-    All of those map to A_SHARE for routing purposes.
+    ETFs / funds / convertibles (treated as A-share routing):
+      - 5xxxxx → SSE ETF / LOF / REITs (e.g. 510300 沪深300ETF, 588xxx 科创50)
+      - 15xxxx / 16xxxx → SZSE ETF / LOF (e.g. 159919 沪深300ETF)
+      - 12xxxx → convertible bonds (Shenzhen)
     """
     if len(code) != 6 or not code.isdigit():
         return Market.OTHER
     head = code[0]
-    if head in ("0", "2", "3", "4", "6", "8", "9"):
+    if head in ("0", "1", "2", "3", "4", "5", "6", "8", "9"):
         return Market.A_SHARE
     return Market.OTHER
 
@@ -128,15 +131,16 @@ def normalize_for_tushare(ticker: str) -> str:
     """Convert an A-share ticker to Tushare's ``<code>.SH|.SZ|.BJ`` format.
 
     Tushare differs from yfinance: Shanghai uses ``.SH`` (not ``.SS``).
+    Includes ETF / fund prefixes (5xx → SH, 1xx → SZ).
     """
     market = detect_market(ticker)
     if market != Market.A_SHARE:
         raise ValueError(f"Not an A-share ticker: {ticker!r}")
     code = normalize_for_akshare(ticker)
     head = code[0]
-    if head in ("6", "9"):
+    if head in ("5", "6", "9"):
         return f"{code}.SH"
-    if head in ("0", "2", "3"):
+    if head in ("0", "1", "2", "3"):
         return f"{code}.SZ"
     if head in ("4", "8"):
         return f"{code}.BJ"

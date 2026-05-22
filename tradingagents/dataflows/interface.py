@@ -225,6 +225,46 @@ def _ticker_from_call(args, kwargs) -> str | None:
     return None
 
 
+def _normalize_args_for_vendor(vendor: str, args: tuple, kwargs: dict) -> tuple[tuple, dict]:
+    """Translate the ticker arg into the format the chosen vendor expects.
+
+    The Tushare and AKShare wrappers normalise tickers internally
+    (``600030`` → ``600030.SH`` for Tushare, bare ``600030`` for AKShare),
+    so they're no-ops here. Yfinance and Alpha Vantage on the other hand
+    take whatever the caller passed verbatim — and a bare A-share code
+    like ``600030`` is meaningless to them. When we fall through to those
+    vendors for an A-share ticker, add the ``.SS`` / ``.SZ`` suffix so
+    they at least have a chance of finding the symbol.
+    """
+    if vendor not in ("yfinance", "alpha_vantage"):
+        return args, kwargs
+
+    ticker = _ticker_from_call(args, kwargs)
+    if not ticker:
+        return args, kwargs
+
+    market = detect_market(ticker)
+    if market != Market.A_SHARE:
+        return args, kwargs
+
+    from .china.ticker_utils import normalize_for_yfinance
+    suffixed = normalize_for_yfinance(ticker)
+    if suffixed == ticker:
+        return args, kwargs
+
+    new_args = list(args)
+    if new_args and isinstance(new_args[0], str):
+        new_args[0] = suffixed
+        return tuple(new_args), kwargs
+
+    new_kwargs = dict(kwargs)
+    for k in ("symbol", "ticker"):
+        if k in new_kwargs:
+            new_kwargs[k] = suffixed
+            break
+    return args, new_kwargs
+
+
 def _build_vendor_chain(method: str, args, kwargs) -> list[str]:
     """Compose the ordered vendor chain for ``method`` given the call args.
 
@@ -310,8 +350,9 @@ def route_to_vendor(method: str, *args, **kwargs):
     for vendor in chain:
         impl = VENDOR_METHODS[method][vendor]
         impl_func = impl[0] if isinstance(impl, list) else impl
+        call_args, call_kwargs = _normalize_args_for_vendor(vendor, args, kwargs)
         try:
-            result = impl_func(*args, **kwargs)
+            result = impl_func(*call_args, **call_kwargs)
         except TushareConfigError as exc:
             # User hasn't set up Tushare — normal path, skip silently.
             last_exc = exc

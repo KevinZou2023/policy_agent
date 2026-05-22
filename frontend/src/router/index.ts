@@ -24,6 +24,16 @@ const router = createRouter({
       component: () => import('@/views/HistoryView.vue'),
     },
     {
+      path: '/etf',
+      name: 'etf',
+      component: () => import('@/views/EtfView.vue'),
+    },
+    {
+      path: '/backtest',
+      name: 'backtest',
+      component: () => import('@/views/BacktestView.vue'),
+    },
+    {
       path: '/config',
       name: 'config',
       component: () => import('@/views/ConfigView.vue'),

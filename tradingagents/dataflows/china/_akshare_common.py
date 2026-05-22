@@ -34,6 +34,18 @@ def get_akshare():
     return ak
 
 
+# Errors that won't fix themselves on retry — usually AKShare-internal
+# parser bugs (mini-racer regex, schema mismatch) or hard auth failures.
+# Short-circuit these so the router falls through to the next vendor
+# instead of waiting through the backoff sequence.
+_NO_RETRY_MARKERS = (
+    "Invalid regular expression",   # mini-racer JS engine parser bugs
+    "invalid escape sequence",      # same family
+    "Cannot read property",         # JS eval errors from JS-payload endpoints
+    "no module named",              # missing optional dep — won't appear mid-call
+)
+
+
 def ak_retry(
     fn: Callable[[], T],
     *,
@@ -45,12 +57,19 @@ def ak_retry(
     AKShare scrapes public web endpoints (东财、新浪、腾讯) which routinely
     flap with 5xx / connection-reset / empty-payload errors, so a small
     retry loop dramatically improves reliability without masking real bugs.
+
+    Errors matching :data:`_NO_RETRY_MARKERS` are non-recoverable (parser
+    bugs, missing deps); we surface them immediately so the router moves
+    on to the next vendor without the user waiting through retries.
     """
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001 — network/parse errors vary
+            msg = str(exc)
+            if any(marker in msg for marker in _NO_RETRY_MARKERS):
+                raise RuntimeError(f"AKShare call failed (non-retryable): {exc}") from exc
             last_exc = exc
             if attempt == attempts:
                 break

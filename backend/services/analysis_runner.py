@@ -59,11 +59,12 @@ def _detect_market(ticker: str) -> Market:
 
 
 def _extract_rating(text: str) -> str | None:
-    """Pull the **Rating**: X line out of a Portfolio Manager decision."""
-    if not text:
-        return None
-    match = re.search(r"\*\*Rating\*\*\s*:\s*([A-Za-z]+)", text)
-    return match.group(1) if match else None
+    """Pull the rating out of a Portfolio Manager decision, robust to
+    format drift (bold/no-bold/Chinese/Recommendation:).
+    See ``rating_extractor.extract_rating`` for the full strategy chain.
+    """
+    from .rating_extractor import extract_rating
+    return extract_rating(text)
 
 
 def _extract_price_target(text: str) -> float | None:

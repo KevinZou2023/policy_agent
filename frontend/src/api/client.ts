@@ -3,7 +3,23 @@ import type {
   AnalysisReport,
   AnalysisRequest,
   AnalysisTask,
+  BacktestFromAnalysisRequest,
+  BacktestRollingRequest,
+  BacktestRunDetail,
+  BacktestRunRequest,
+  BacktestRunSummary,
+  BatchRunRequest,
+  BatchRunStatus,
+  DailyDecision,
+  DecisionRun,
+  DecisionsIngestRequest,
+  DecisionsIngestResponse,
   ConfigPayload,
+  EtfBasic,
+  EtfDailyBar,
+  EtfNavPoint,
+  EtfSyncRequest,
+  EtfSyncResponse,
   ProvidersMeta,
   SSEEvent,
 } from './types'
@@ -53,6 +69,132 @@ export const api = {
 
   async detectMarket(ticker: string): Promise<{ ticker: string; market: string }> {
     const { data } = await http.get('/api/meta/market', { params: { ticker } })
+    return data
+  },
+
+  // --- ETF ---------------------------------------------------------------
+
+  async etfSync(req: EtfSyncRequest): Promise<EtfSyncResponse> {
+    // Sync may take 30-90s when several endpoints are requested at once.
+    const { data } = await http.post<EtfSyncResponse>('/api/etf/sync', req, {
+      timeout: 180_000,
+    })
+    return data
+  },
+
+  async etfBasic(limit = 200): Promise<EtfBasic[]> {
+    const { data } = await http.get<EtfBasic[]>('/api/etf/basic', { params: { limit } })
+    return data
+  },
+
+  async etfDaily(tsCode: string, start?: string, end?: string): Promise<EtfDailyBar[]> {
+    const { data } = await http.get<EtfDailyBar[]>(`/api/etf/${tsCode}/daily`, {
+      params: { start, end },
+    })
+    return data
+  },
+
+  async etfNav(tsCode: string, start?: string, end?: string): Promise<EtfNavPoint[]> {
+    const { data } = await http.get<EtfNavPoint[]>(`/api/etf/${tsCode}/nav`, {
+      params: { start, end },
+    })
+    return data
+  },
+
+  // --- Backtest ----------------------------------------------------------
+
+  async runBacktest(req: BacktestRunRequest): Promise<BacktestRunDetail> {
+    const { data } = await http.post<BacktestRunDetail>('/api/backtest/run', req, {
+      timeout: 120_000,
+    })
+    return data
+  },
+
+  async runBacktestFromAnalysis(req: BacktestFromAnalysisRequest): Promise<BacktestRunDetail> {
+    const { data } = await http.post<BacktestRunDetail>('/api/backtest/from-analysis', req, {
+      timeout: 120_000,
+    })
+    return data
+  },
+
+  async runRollingBacktest(req: BacktestRollingRequest): Promise<BacktestRunDetail> {
+    const { data } = await http.post<BacktestRunDetail>('/api/backtest/rolling', req, {
+      timeout: 120_000,
+    })
+    return data
+  },
+
+  // --- Research (decision timeline) -------------------------------------
+
+  async ingestDecisions(req: DecisionsIngestRequest): Promise<DecisionsIngestResponse> {
+    const { data } = await http.post<DecisionsIngestResponse>('/api/research/decisions', req)
+    return data
+  },
+
+  async ingestDecisionsFromAnalyses(taskIds: string[]): Promise<DecisionsIngestResponse> {
+    const { data } = await http.post<DecisionsIngestResponse>(
+      '/api/research/decisions/from-analyses',
+      taskIds,
+    )
+    return data
+  },
+
+  async listDecisions(ticker: string, start?: string, end?: string): Promise<DailyDecision[]> {
+    const { data } = await http.get<DailyDecision[]>(`/api/research/decisions/${ticker}`, {
+      params: { start, end },
+    })
+    return data
+  },
+
+  async deleteDecision(ticker: string, tradeDate: string): Promise<void> {
+    await http.delete(`/api/research/decisions/${ticker}/${tradeDate}`)
+  },
+
+  // --- Batch AI run (historical replay) ---------------------------------
+
+  async startBatchRun(req: BatchRunRequest): Promise<BatchRunStatus> {
+    const { data } = await http.post<BatchRunStatus>('/api/research/batch-run', req)
+    return data
+  },
+
+  async getBatchRun(jobId: string): Promise<BatchRunStatus> {
+    const { data } = await http.get<BatchRunStatus>(`/api/research/batch-run/${jobId}`)
+    return data
+  },
+
+  async cancelBatchRun(jobId: string): Promise<BatchRunStatus> {
+    const { data } = await http.post<BatchRunStatus>(`/api/research/batch-run/${jobId}/cancel`)
+    return data
+  },
+
+  async listBacktestRuns(ticker?: string, limit = 50): Promise<BacktestRunSummary[]> {
+    const { data } = await http.get<BacktestRunSummary[]>('/api/backtest/runs', {
+      params: { ticker, limit },
+    })
+    return data
+  },
+
+  async getBacktestRun(runId: string): Promise<BacktestRunDetail> {
+    const { data } = await http.get<BacktestRunDetail>(`/api/backtest/runs/${runId}`)
+    return data
+  },
+
+  // --- Decision runs (frozen sets, persisted) ---------------------------
+
+  async listDecisionRuns(ticker?: string, limit = 50): Promise<DecisionRun[]> {
+    const { data } = await http.get<DecisionRun[]>('/api/research/runs', {
+      params: { ticker, limit },
+    })
+    return data
+  },
+
+  async getDecisionRun(runId: string): Promise<DecisionRun> {
+    const { data } = await http.get<DecisionRun>(`/api/research/runs/${runId}`)
+    return data
+  },
+
+  async getDecisionRunDecisions(runId: string): Promise<DailyDecision[]> {
+    const { data } = await http.get<DailyDecision[]>(`/api/research/runs/${runId}/decisions`)
     return data
   },
 }

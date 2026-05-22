@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 # Indexes created on first write to these collections. Add entries here as
 # new collections appear; an unknown collection still works, it just won't
-# get an index.
+# get an index. None of these are unique — uniqueness is enforced at the
+# application layer by building deterministic ``_id`` strings (see
+# ``tradingagents.etf.schema`` and ``tradingagents.backtest.persistence``).
 _INDEXES_BY_COLLECTION = {
     "analysis_tasks": [
         [("ticker", 1), ("created_at", -1)],
@@ -37,12 +39,54 @@ _INDEXES_BY_COLLECTION = {
     "analysis_reports": [
         [("task_id", 1)],
     ],
+    "daily_decisions": [
+        # Time-indexed decisions feeding the rolling backtest.
+        # _id = "{decision_run_id}|{ticker}|{trade_date}" for batch-produced
+        # rows; legacy "{ticker}|{trade_date}" for manual / analysis-derived.
+        [("ticker", 1), ("trade_date", 1)],
+        [("decision_run_id", 1), ("trade_date", 1)],
+    ],
+    "decision_runs": [
+        # Frozen sets of decisions (one decision_run = one AI batch invocation).
+        # The rolling backtest consumes by decision_run_id for reproducibility.
+        [("ticker", 1), ("created_at", -1)],
+        [("status", 1)],
+    ],
     "backtest_runs": [
         [("ticker", 1), ("strategy", 1)],
         [("created_at", -1)],
     ],
+    "backtest_trades": [
+        [("run_id", 1), ("seq", 1)],
+    ],
+    "backtest_equity": [
+        [("run_id", 1), ("date", 1)],
+    ],
+    "etf_basic": [
+        [("ts_code", 1)],
+    ],
+    "etf_constituents": [
+        [("index_code", 1), ("trade_date", -1), ("con_code", 1)],
+    ],
     "etf_holdings": [
-        [("etf_code", 1), ("snapshot_date", -1)],
+        # ts_code matches Tushare's naming so we don't translate at the boundary.
+        [("ts_code", 1), ("end_date", -1)],
+    ],
+    "etf_daily": [
+        [("ts_code", 1), ("trade_date", -1)],
+    ],
+    "etf_nav": [
+        [("ts_code", 1), ("nav_date", -1)],
+    ],
+    "trade_calendar": [
+        [("exchange", 1), ("cal_date", -1)],
+    ],
+    "news_articles": [
+        # PIT lookup: "give me everything published <= curr_date" requires
+        # an index on datetime. (src, datetime) lets us slice by source
+        # quickly when an analyst only wants e.g. 财联社 wire.
+        [("datetime", -1)],
+        [("src", 1), ("datetime", -1)],
     ],
 }
 

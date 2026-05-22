@@ -60,6 +60,14 @@ class TaskStore:
         self._docs = storage.docs()
         self._runtime: Dict[str, _TaskRuntime] = {}
         self._lock = threading.Lock()
+        # The FastAPI event loop, captured at startup. Worker threads use
+        # this to schedule queue pushes thread-safely; ``asyncio.get_event_loop()``
+        # would fail because non-main threads have no running loop in 3.12+.
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def attach_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Bind the FastAPI loop. Called once from the lifespan startup."""
+        self._loop = loop
 
     # ---- creation ------------------------------------------------------
 
@@ -136,12 +144,12 @@ class TaskStore:
 
         # Push to the live SSE queue if a subscriber is waiting.
         runtime = self._get_runtime(task_id)
-        if runtime is None:
+        if runtime is None or self._loop is None:
             return
-        loop = getattr(runtime.queue, "_loop", None) or asyncio.get_event_loop_policy().get_event_loop()
         try:
-            loop.call_soon_threadsafe(runtime.queue.put_nowait, event)
+            self._loop.call_soon_threadsafe(runtime.queue.put_nowait, event)
         except RuntimeError:
+            # Loop is closed (e.g. shutdown mid-analysis); drop the event.
             pass
 
     # ---- read ----------------------------------------------------------

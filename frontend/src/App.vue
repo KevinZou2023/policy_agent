@@ -27,6 +27,12 @@ const activeMenu = computed(() => route.path.split('/')[1] || 'analysis')
         <el-menu-item index="history" :route="{ name: 'history' }">
           <el-icon><Files /></el-icon>历史记录
         </el-menu-item>
+        <el-menu-item index="etf" :route="{ name: 'etf' }">
+          <el-icon><Coin /></el-icon>ETF
+        </el-menu-item>
+        <el-menu-item index="backtest" :route="{ name: 'backtest' }">
+          <el-icon><TrendCharts /></el-icon>回测
+        </el-menu-item>
         <el-menu-item index="config" :route="{ name: 'config' }">
           <el-icon><Setting /></el-icon>配置
         </el-menu-item>

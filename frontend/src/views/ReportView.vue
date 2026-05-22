@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import MarkdownReport from '@/components/MarkdownReport.vue'
 import DecisionCard from '@/components/DecisionCard.vue'
+import AnalysisBacktestCard from '@/components/AnalysisBacktestCard.vue'
 import ProgressTimeline from '@/components/ProgressTimeline.vue'
 import { useAnalysisStore } from '@/stores/analysis'
 
@@ -79,6 +80,10 @@ const marketLabel: Record<string, string> = {
           <el-tabs v-model="activeTab">
             <el-tab-pane label="决策概览" name="overview">
               <DecisionCard :decision="store.currentReport?.decision" />
+              <AnalysisBacktestCard
+                :task="store.currentTask"
+                :decision="store.currentReport?.decision"
+              />
               <el-divider />
               <h3>研究经理投资计划</h3>
               <MarkdownReport

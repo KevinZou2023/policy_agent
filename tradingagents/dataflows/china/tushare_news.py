@@ -45,11 +45,14 @@ def _format_announcements(df: pd.DataFrame, *, title: str, max_chars: int = 600)
 
 def get_news(
     ticker: Annotated[str, "ticker symbol"],
-    curr_date: Annotated[str, "current date YYYY-mm-dd"] = None,
+    start_date: Annotated[str, "Start date in yyyy-mm-dd"],
+    end_date: Annotated[str, "End date in yyyy-mm-dd"],
 ) -> str:
     """Per-ticker exchange announcements (``pro.anns``).
 
     Free-tier-friendly: announcements are usually in the base quota.
+    Signature mirrors upstream ``yfinance``/``alpha_vantage`` so the
+    router can call any vendor with the same args.
     """
     market = detect_market(ticker)
     if market != Market.A_SHARE:
@@ -60,32 +63,29 @@ def get_news(
     config = get_config()
     limit = int(config.get("news_article_limit", 20))
 
-    # Window: 30 days back from curr_date (or today).
-    if curr_date:
-        end_dt = datetime.strptime(curr_date, "%Y-%m-%d")
-    else:
-        end_dt = datetime.now()
-    start_dt = end_dt - timedelta(days=30)
-
     df = ts_call(
         lambda: pro.anns(
             ts_code=ts_code,
-            start_date=to_tushare_date(start_dt.strftime("%Y-%m-%d")),
-            end_date=to_tushare_date(end_dt.strftime("%Y-%m-%d")),
+            start_date=to_tushare_date(start_date),
+            end_date=to_tushare_date(end_date),
         )
     )
     if df is None or df.empty:
-        return empty_response(f"Tushare returned no announcements for {ticker}.")
+        return empty_response(
+            f"Tushare returned no announcements for {ticker} between {start_date} and {end_date}."
+        )
 
     df = df.sort_values("ann_date", ascending=False).head(limit)
     return _format_announcements(
         df,
-        title=f"A-share announcements for {ts_code} (Tushare, {start_dt.date()} → {end_dt.date()})",
+        title=f"A-share announcements for {ts_code} (Tushare, {start_date} → {end_date})",
     )
 
 
 def get_global_news(
-    curr_date: Annotated[str, "current date YYYY-mm-dd"] = None,
+    curr_date: Annotated[str, "current date YYYY-mm-dd"],
+    look_back_days: Annotated[int, "lookback window in days"] = 7,
+    limit: Annotated[int, "max articles"] = 50,
 ) -> str:
     """Macro / market-wide news.
 
@@ -96,8 +96,10 @@ def get_global_news(
     """
     pro = get_tushare_pro()
     config = get_config()
-    limit = int(config.get("global_news_article_limit", 10))
-    lookback = int(config.get("global_news_lookback_days", 7))
+    # Caller args win over config defaults so the upstream tool's per-call
+    # hints take effect.
+    limit = int(limit if limit else config.get("global_news_article_limit", 10))
+    lookback = int(look_back_days if look_back_days else config.get("global_news_lookback_days", 7))
 
     if curr_date:
         end_dt = datetime.strptime(curr_date, "%Y-%m-%d")

@@ -11,7 +11,7 @@ upstream framework consumes news as plain strings, not structured records.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Optional
 
 import pandas as pd
 
@@ -51,11 +51,87 @@ def _format_articles(df: pd.DataFrame, *, title: str, body_col: str, date_col: s
     return "\n".join(lines)
 
 
+def _get_global_news_from_storage(
+    curr_date: str, look_back_days: int, limit: int,
+) -> Optional[str]:
+    """Look in ``storage.docs('news_articles')`` for pre-synced articles.
+
+    Returns a formatted block when storage has any rows in the window
+    (PIT-safe — we filter ``datetime <= curr_date 23:59:59``). Returns
+    ``None`` when storage is empty so the caller falls through to live.
+    """
+    try:
+        from tradingagents import storage
+    except ImportError:
+        return None
+
+    try:
+        end_dt = datetime.strptime(curr_date, "%Y-%m-%d")
+    except ValueError:
+        return None
+    start_dt = end_dt - timedelta(days=look_back_days)
+    end_inclusive = f"{curr_date} 23:59:59"
+    start_inclusive = f"{start_dt.strftime('%Y-%m-%d')} 00:00:00"
+
+    try:
+        docs = storage.docs()
+        rows = docs.find(
+            "news_articles",
+            {"datetime": {"$gte": start_inclusive, "$lte": end_inclusive}},
+            sort=[("datetime", -1)],
+            limit=int(limit) * 2,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+    if not rows:
+        return None
+
+    # Dedup by title — wires republish the same headline across outlets.
+    seen: set[str] = set()
+    deduped = []
+    for r in sorted(rows, key=lambda x: x.get("datetime", "")):
+        title = (r.get("title") or r.get("content", "")[:80]).strip()
+        key = title[:100]
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        deduped.append(r)
+    deduped = deduped[-int(limit):]
+
+    lines = [
+        f"# Global macro news from storage ({len(deduped)} items, {start_dt.strftime('%Y-%m-%d')} → {curr_date})",
+        f"# Source: storage.docs('news_articles') — PIT-safe, datetime ≤ {curr_date}",
+        "# Each entry uses the LLM-generated summary (or raw content for short wire alerts)",
+        "",
+    ]
+    for r in deduped:
+        dt = r.get("datetime", "")
+        src = r.get("src", "?")
+        title = r.get("title") or ""
+        # Prefer enriched summary; fall back to content snippet if not enriched yet.
+        body = r.get("summary") or (r.get("content") or "")[:300]
+        lines.append(f"## [{dt}] {src}")
+        if title and title not in body:
+            lines.append(f"**{title}**")
+        if body:
+            lines.append(body)
+        lines.append("")
+    return "\n".join(lines)
+
+
 def get_news(
     ticker: Annotated[str, "ticker symbol"],
-    curr_date: Annotated[str, "current date YYYY-mm-dd"] = None,
+    start_date: Annotated[str, "Start date in yyyy-mm-dd"],
+    end_date: Annotated[str, "End date in yyyy-mm-dd"],
 ) -> str:
-    """Stock-specific news and exchange announcements for an A-share ticker."""
+    """Stock-specific news and exchange announcements for an A-share ticker.
+
+    Signature mirrors the upstream ``yfinance``/``alpha_vantage`` providers
+    so the router can call any vendor with the same args. AKShare's
+    ``stock_news_em`` returns a flat news feed without a date-range filter,
+    so we apply the ``[start_date, end_date]`` window in pandas after fetch.
+    """
     market = detect_market(ticker)
     if market != Market.A_SHARE:
         return empty_response(f"AKShare news only supports A-share; got {ticker!r}.")
@@ -83,21 +159,22 @@ def get_news(
     }
     df = df.rename(columns={k: v for k, v in rename.items() if k in df.columns})
 
-    if curr_date and "date" in df.columns:
+    if "date" in df.columns:
         try:
-            cutoff = datetime.strptime(curr_date, "%Y-%m-%d")
+            start = datetime.strptime(start_date, "%Y-%m-%d")
+            end = datetime.strptime(end_date, "%Y-%m-%d")
             df["date_dt"] = pd.to_datetime(df["date"], errors="coerce")
-            df = df[df["date_dt"] <= cutoff].drop(columns=["date_dt"])
+            df = df[(df["date_dt"] >= start) & (df["date_dt"] <= end)].drop(columns=["date_dt"])
         except ValueError:
             pass
 
     df = df.head(limit)
     if df.empty:
-        return empty_response(f"No news for {ticker} on or before {curr_date}.")
+        return empty_response(f"No news for {ticker} between {start_date} and {end_date}.")
 
     return _format_articles(
         df,
-        title=f"A-share news for {code} (as of {curr_date or 'latest'})",
+        title=f"A-share news for {code} ({start_date} → {end_date})",
         body_col="content",
         date_col="date",
         url_col="url",
@@ -105,17 +182,28 @@ def get_news(
 
 
 def get_global_news(
-    curr_date: Annotated[str, "current date YYYY-mm-dd"] = None,
+    curr_date: Annotated[str, "current date YYYY-mm-dd"],
+    look_back_days: Annotated[int, "lookback window in days"] = 7,
+    limit: Annotated[int, "max articles"] = 50,
 ) -> str:
     """Macro / market-wide news for the A-share market.
 
     Sources, in order of preference:
-      1. ``stock_zh_a_alerts_cls`` — 财联社电报 (real-time wire)
-      2. ``news_cctv``             — 新闻联播财经板块 (daily macro recap)
+      1. ``storage.docs("news_articles")`` — pre-synced via
+         ``python -m tradingagents.news sync ...`` (PIT-safe; preferred).
+      2. ``stock_zh_a_alerts_cls`` — 财联社电报 (real-time wire, falls
+         back when not pre-synced).
+      3. ``news_cctv``             — 新闻联播财经板块 (daily macro recap).
     """
+    # --- Strategy 1: storage-first (PIT-safe) ---------------------------
+    stored = _get_global_news_from_storage(curr_date, look_back_days, limit)
+    if stored is not None:
+        return stored
     config = get_config()
-    limit = int(config.get("global_news_article_limit", 10))
-    lookback = int(config.get("global_news_lookback_days", 7))
+    # Caller-supplied args win over config defaults so the upstream
+    # ``get_global_news`` tool's per-call hints take effect.
+    limit = int(limit if limit else config.get("global_news_article_limit", 10))
+    lookback = int(look_back_days if look_back_days else config.get("global_news_lookback_days", 7))
 
     ak = get_akshare()
 

@@ -189,6 +189,15 @@ Thumbs.db
 results/
 cache/
 
+# Data exports (large jsonl: news/policy dumps) — distribute out-of-band
+exports/
+
+# Claude Code worktree metadata + plans
+.claude/
+
+# Ad-hoc run logs
+*_log.txt
+
 # mypy
 .mypy_cache/
 .dmypy.json

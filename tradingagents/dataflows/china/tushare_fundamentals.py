@@ -106,14 +106,42 @@ def get_fundamentals(
     return "\n".join(lines)
 
 
-def _fetch_statement(endpoint_name: str, ts_code: str, freq: str) -> pd.DataFrame:
-    """Common helper for balancesheet / cashflow / income endpoints."""
+def _fetch_statement(
+    endpoint_name: str,
+    ts_code: str,
+    freq: str,
+    curr_date: str | None = None,
+) -> pd.DataFrame:
+    """Common helper for balancesheet / cashflow / income endpoints.
+
+    Point-in-time semantics:
+        If ``curr_date`` is set, drop rows where ``ann_date > curr_date``
+        — the announcement hadn't happened yet on the simulated trading
+        day, so the model couldn't have known the figures. Without this
+        filter, historical batches receive future-leaked financials.
+
+    Also handles ``end_date`` corrections: Tushare may return multiple
+    rows for the same ``end_date`` if a company filed an amendment. We
+    keep the one with the latest ``ann_date <= curr_date``.
+    """
     pro = get_tushare_pro()
     fn = getattr(pro, endpoint_name)
-    # Pull the last 8 reporting periods; Tushare returns newest-first.
     df = ts_call(lambda: fn(ts_code=ts_code))
     if df is None or df.empty:
         return pd.DataFrame()
+
+    if curr_date and "ann_date" in df.columns:
+        cutoff = curr_date.replace("-", "")
+        df = df[df["ann_date"].astype(str) <= cutoff]
+        # Same-end_date amendments: keep latest ann_date.
+        if "end_date" in df.columns and not df.empty:
+            df = (
+                df.sort_values(["end_date", "ann_date"], ascending=[True, True])
+                .groupby("end_date", as_index=False)
+                .tail(1)
+                .sort_values("end_date", ascending=False)
+            )
+
     if freq.lower() == "annual" and "end_date" in df.columns:
         df = df[df["end_date"].astype(str).str.endswith("1231")]
     return df.head(8)
@@ -128,7 +156,7 @@ def get_balance_sheet(
     if market != Market.A_SHARE:
         return empty_response(f"Tushare balance sheet only supports A-share; got {ticker!r}.")
     ts_code = normalize_for_tushare(ticker)
-    df = _fetch_statement("balancesheet", ts_code, freq)
+    df = _fetch_statement("balancesheet", ts_code, freq, curr_date=curr_date)
     if df.empty:
         return empty_response(f"No balance sheet for {ticker} via Tushare.")
     return format_csv_with_header(df, title=f"A-share Balance Sheet for {ts_code} ({freq}, Tushare)")
@@ -143,7 +171,7 @@ def get_cashflow(
     if market != Market.A_SHARE:
         return empty_response(f"Tushare cashflow only supports A-share; got {ticker!r}.")
     ts_code = normalize_for_tushare(ticker)
-    df = _fetch_statement("cashflow", ts_code, freq)
+    df = _fetch_statement("cashflow", ts_code, freq, curr_date=curr_date)
     if df.empty:
         return empty_response(f"No cashflow for {ticker} via Tushare.")
     return format_csv_with_header(df, title=f"A-share Cash Flow Statement for {ts_code} ({freq}, Tushare)")
@@ -158,7 +186,7 @@ def get_income_statement(
     if market != Market.A_SHARE:
         return empty_response(f"Tushare income statement only supports A-share; got {ticker!r}.")
     ts_code = normalize_for_tushare(ticker)
-    df = _fetch_statement("income", ts_code, freq)
+    df = _fetch_statement("income", ts_code, freq, curr_date=curr_date)
     if df.empty:
         return empty_response(f"No income statement for {ticker} via Tushare.")
     return format_csv_with_header(df, title=f"A-share Income Statement for {ts_code} ({freq}, Tushare)")
