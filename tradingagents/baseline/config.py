@@ -1,0 +1,78 @@
+"""Configuration for the baseline pipeline.
+
+Defaults are read from the framework's ``DEFAULT_CONFIG`` (which has already
+applied the ``TRADINGAGENTS_*`` env overlay by the time this imports), so the
+baseline picks up the same provider / model / language the rest of the project
+uses without separate wiring. Everything is overridable per-instance.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional
+
+from tradingagents.default_config import DEFAULT_CONFIG
+
+# A compact, complementary indicator set (mirrors the upstream market-analyst
+# menu) — trend (SMA/EMA), momentum (MACD/RSI), volatility (Boll/ATR), volume
+# (VWMA). Fetched in one ``get_indicators`` call (it accepts a comma list).
+DEFAULT_INDICATORS: List[str] = [
+    "close_50_sma",
+    "close_200_sma",
+    "close_10_ema",
+    "macd",
+    "rsi",
+    "boll",
+    "atr",
+    "vwma",
+]
+
+
+def _default_events_path() -> Optional[str]:
+    """Locate the policy events jsonl: env first, then the known 3-year export,
+    then the v2 export. Returns None if none exist (gate degrades to off)."""
+    env = os.getenv("POLICY_GATE_EVENTS_PATH")
+    if env and Path(env).exists():
+        return env
+    for candidate in (
+        r"E:\policy_gate\exports_full\policy_events_3y.jsonl",
+        r"E:\policy_gate\exports\policy_events_v2.jsonl",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    return env  # may be None / nonexistent — policy_node handles gracefully
+
+
+@dataclass
+class BaselineConfig:
+    """Knobs for one :class:`~tradingagents.baseline.pipeline.BaselineAgent`."""
+
+    # --- LLM (defaults from DEFAULT_CONFIG / .env) -----------------------
+    llm_provider: str = field(default_factory=lambda: DEFAULT_CONFIG["llm_provider"])
+    # Analysts (market/news) run on the cheaper quick-think model; the trader's
+    # synthesis runs on the deep-think model. Mirrors the project's flash/pro
+    # cost-quality split. Set both to the same model to disable the split.
+    analyst_model: str = field(default_factory=lambda: DEFAULT_CONFIG["quick_think_llm"])
+    trader_model: str = field(default_factory=lambda: DEFAULT_CONFIG["deep_think_llm"])
+    backend_url: Optional[str] = field(default_factory=lambda: DEFAULT_CONFIG.get("backend_url"))
+    output_language: str = field(default_factory=lambda: DEFAULT_CONFIG.get("output_language", "Simplified Chinese"))
+
+    # --- Policy gate (前置) ----------------------------------------------
+    use_policy: bool = True
+    policy_events_path: Optional[str] = field(default_factory=_default_events_path)
+
+    # --- Data windows ----------------------------------------------------
+    market_lookback_days: int = 120          # calendar days of OHLCV context
+    indicator_lookback_days: int = 30        # window of each indicator series shown
+    news_lookback_days: int = 7
+    news_global_limit: int = 60              # max macro headlines spliced in
+    indicators: List[str] = field(default_factory=lambda: list(DEFAULT_INDICATORS))
+
+    def language_instruction(self) -> str:
+        """Prompt suffix forcing the configured output language (empty for English)."""
+        lang = (self.output_language or "English").strip()
+        if lang.lower() == "english":
+            return ""
+        return f" 请用{lang}撰写你的全部输出。"
