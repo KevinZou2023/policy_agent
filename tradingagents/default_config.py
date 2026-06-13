@@ -82,6 +82,11 @@ DEFAULT_CONFIG = _apply_env_overrides({
     "news_article_limit": 20,             # max articles per ticker (ticker-news)
     "global_news_article_limit": 10,      # max articles for global/macro news
     "global_news_lookback_days": 7,       # macro news lookback window
+    # Which storage endpoints feed get_global_news (from storage.docs).
+    # A-share fork excludes "news" (Sina short wires — 1000+/day, high noise);
+    # keeps major_news (财经长文) + cctv_news (新闻联播, policy signal).
+    # Add "news" back to this list to include Sina short wires.
+    "global_news_endpoints": ["major_news", "cctv_news"],
     # Search queries used by get_global_news for macro headlines. Extend or
     # replace to broaden geographic / sector coverage.
     "global_news_queries": [
@@ -100,7 +105,7 @@ DEFAULT_CONFIG = _apply_env_overrides({
         "core_stock_apis": "yfinance",       # Options: alpha_vantage, yfinance, akshare
         "technical_indicators": "yfinance",  # Options: alpha_vantage, yfinance, akshare
         "fundamental_data": "yfinance",      # Options: alpha_vantage, yfinance, akshare
-        "news_data": "yfinance",             # Options: alpha_vantage, yfinance, akshare
+        "news_data": "akshare",              # A-share fork: macro news → akshare storage. WAS "yfinance" (US upstream default) — that mis-routed get_global_news to US wires, because global news has no ticker for the market-aware router to detect A-share. See global_news_endpoints below.
     },
     # Tool-level configuration (takes precedence over category-level)
     "tool_vendors": {

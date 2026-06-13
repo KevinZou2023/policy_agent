@@ -38,13 +38,31 @@ _DAILY_COLUMN_RENAME = {
 }
 
 
+import re as _re
+
+# 5xx (SSE) / 15x,16x (SZSE) funds are ETFs — their OHLCV lives behind
+# Tushare's pro.fund_daily, NOT pro.daily (which only knows equities and
+# returns empty for fund codes). Same column schema, so the rename/sort
+# below works for both once we pick the right endpoint.
+_ETF_CODE_RE = _re.compile(r"^(5\d{5}|1[56]\d{4})$")
+
+
+def _is_etf_code(ts_code: str) -> bool:
+    return bool(_ETF_CODE_RE.match(ts_code.split(".")[0]))
+
+
 def _fetch_daily(ts_code: str, start_date: str, end_date: str) -> pd.DataFrame:
-    pro = get_tushare_pro()
     start = to_tushare_date(start_date)
     end = to_tushare_date(end_date)
-    df = ts_call(
-        lambda: pro.daily(ts_code=ts_code, start_date=start, end_date=end)
-    )
+    if _is_etf_code(ts_code):
+        # ETF: pro.fund_daily (returns the same columns as pro.daily).
+        from .tushare_etf import get_fund_daily
+        df = get_fund_daily(ts_code, start_date, end_date)
+    else:
+        pro = get_tushare_pro()
+        df = ts_call(
+            lambda: pro.daily(ts_code=ts_code, start_date=start, end_date=end)
+        )
     if df is None or df.empty:
         return pd.DataFrame()
     df = df.rename(columns=_DAILY_COLUMN_RENAME)

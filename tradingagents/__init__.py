@@ -1,4 +1,17 @@
+import os
 import warnings
+
+# Strip HTTP(S) proxy from this process by default. This is an A-share fork —
+# every data source (Tushare, AKShare/东财, DeepSeek) is a mainland-China
+# service that must be reached DIRECTLY. A local proxy (e.g. Clash 127.0.0.1:7890)
+# routed through it causes intermittent RemoteDisconnected / rate-limit cascades
+# that masquerade as "vendor down" (debugged 2026-05-30: server inherited the
+# shell's HTTP_PROXY, every akshare/tushare call flapped under concurrency).
+# Set TRADINGAGENTS_KEEP_PROXY=1 to opt out (e.g. when routing US-market
+# vendors yfinance/alpha_vantage through a proxy to reach overseas APIs).
+if os.environ.get("TRADINGAGENTS_KEEP_PROXY", "0") != "1":
+    for _pk in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        os.environ.pop(_pk, None)
 
 # Load .env files at package import so DEFAULT_CONFIG's env-var overlay
 # (and every llm_clients consumer) sees the user's keys regardless of

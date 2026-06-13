@@ -289,8 +289,12 @@ def _build_vendor_chain(method: str, args, kwargs) -> list[str]:
         for v in str(tool_override).split(","):
             _add(v.strip())
 
-    # 2. market-aware default
-    ticker = _ticker_from_call(args, kwargs)
+    # 2. market-aware default — only when the first positional arg is really a
+    # ticker. get_global_news passes curr_date there; _ticker_from_call would
+    # mis-read the date string as a ticker, and detect_market("2024-09-20")
+    # falls to US/OTHER → wrongly prefers yfinance/alpha_vantage, jumping the
+    # akshare/tushare storage path. So skip market-aware for tickerless methods.
+    ticker = None if method == "get_global_news" else _ticker_from_call(args, kwargs)
     if ticker:
         market = detect_market(ticker)
         for v in MARKET_VENDOR_PREFERENCE.get(market, []):

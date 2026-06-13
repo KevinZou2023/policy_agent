@@ -75,9 +75,14 @@ def _get_global_news_from_storage(
 
     try:
         docs = storage.docs()
+        from tradingagents.dataflows.config import get_config
+        endpoints = get_config().get("global_news_endpoints") or ["major_news", "cctv_news"]
         rows = docs.find(
             "news_articles",
-            {"datetime": {"$gte": start_inclusive, "$lte": end_inclusive}},
+            {
+                "endpoint": {"$in": endpoints},
+                "datetime": {"$gte": start_inclusive, "$lte": end_inclusive},
+            },
             sort=[("datetime", -1)],
             limit=int(limit) * 2,
         )

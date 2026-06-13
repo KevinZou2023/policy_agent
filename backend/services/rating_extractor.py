@@ -64,6 +64,18 @@ _CHINESE_RE = re.compile(
     + r")"
 )
 
+# Strategy 4b: Chinese anchor word + ENGLISH rating word. DeepSeek often writes
+# a Chinese header but keeps the rating in English, e.g.
+#   **最终决策：512010.SH — Overweight**
+#   **最终交易决策：Underweight**
+# The pure-Chinese regex (Strategy 4) misses these because the rating token is
+# English; the English regexes miss them because the anchor is Chinese.
+_CHINESE_ANCHOR_EN_RE = re.compile(
+    r"(?:最终评级|最终建议|最终决策|最终交易决策|评级|建议|推荐|结论|决策)"
+    r"[\s\S]{0,40}?(Buy|Overweight|Hold|Underweight|Sell)",
+    re.IGNORECASE,
+)
+
 # Strategy 5 (last-resort fallback): an English rating word in a context that
 # strongly implies it's THE rating. We require a nearby anchor word — without
 # one we'd pick up "don't buy" or "consider holding" as false positives.
@@ -138,6 +150,12 @@ def extract_rating(text: Optional[str]) -> Optional[str]:
         zh = m.group(1)
         if zh in _CHINESE_TO_EN:
             return _CHINESE_TO_EN[zh]
+
+    # 4b: Chinese anchor + English rating word (最终决策：Overweight)
+    for match in _CHINESE_ANCHOR_EN_RE.finditer(text):
+        cand = _canonicalize(match.group(1))
+        if cand:
+            return cand
 
     for match in _CONTEXT_NEAR_EN.finditer(text):
         cand = _canonicalize(match.group(1))

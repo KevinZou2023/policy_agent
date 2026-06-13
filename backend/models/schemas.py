@@ -339,7 +339,7 @@ class BatchRunRequest(BaseModel):
     )
     strict: bool = True
     concurrency: int = Field(
-        default=1, ge=1, le=64,
+        default=1, ge=1, le=128,
         description="Number of dates to evaluate in parallel. Each worker uses its own graph instance.",
     )
     llm_provider: Optional[str] = None

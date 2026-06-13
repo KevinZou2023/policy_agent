@@ -127,6 +127,79 @@ POLICY_NAME_TO_SW: dict[str, str] = {
 }
 
 
+# --- Sector ETF → SW L1 --------------------------------------------------
+# ETFs aren't in stock_basic, so they have no `industry` field. We infer the
+# sector from the fund's name + tracked-index (benchmark) text, which for
+# sector ETFs reliably contains an industry keyword (医药 / 光伏 / 半导体 …).
+# Ordered list: first keyword found in (name + benchmark) wins, so put more
+# specific terms before broader ones (光伏 before 新能源 doesn't matter since
+# both → 电力设备; but 新能源车 must not be shadowed). Broad-index ETFs
+# (沪深300 / 中证500 / 创业板 / 科创…) contain NO sector keyword → return
+# None → advisor passes through (no policy gate), which is correct: a broad
+# index has no single industry to attach policy to.
+_ETF_KEYWORD_TO_SW: list[tuple[str, str]] = [
+    # 医药生物
+    ("医药", "医药生物"), ("医疗", "医药生物"), ("生物", "医药生物"), ("创新药", "医药生物"),
+    ("中药", "医药生物"), ("疫苗", "医药生物"),
+    # 电力设备 / 新能源
+    ("新能源车", "电力设备"), ("新能源汽车", "电力设备"), ("光伏", "电力设备"),
+    ("风电", "电力设备"), ("储能", "电力设备"), ("电池", "电力设备"), ("新能源", "电力设备"),
+    ("电力设备", "电力设备"),
+    # 电子
+    ("半导体", "电子"), ("芯片", "电子"), ("集成电路", "电子"), ("消费电子", "电子"),
+    ("电子", "电子"),
+    # 计算机 / 传媒 / 通信
+    ("计算机", "计算机"), ("软件", "计算机"), ("云计算", "计算机"), ("人工智能", "计算机"),
+    ("大数据", "计算机"), ("传媒", "传媒"), ("游戏", "传媒"), ("通信", "通信"), ("5G", "通信"),
+    # 金融
+    ("证券", "非银金融"), ("券商", "非银金融"), ("保险", "非银金融"), ("银行", "银行"),
+    ("金融", "非银金融"),
+    # 食品饮料 / 消费
+    ("酒", "食品饮料"), ("食品", "食品饮料"), ("饮料", "食品饮料"), ("消费", "食品饮料"),
+    # 资源 / 周期
+    ("有色", "有色金属"), ("黄金", "有色金属"), ("稀土", "有色金属"), ("煤炭", "煤炭"),
+    ("钢铁", "钢铁"), ("石油", "石油石化"), ("化工", "基础化工"),
+    # 制造 / 军工 / 汽车
+    ("军工", "国防军工"), ("国防", "国防军工"), ("航空", "国防军工"), ("机械", "机械设备"),
+    ("机器人", "机械设备"), ("汽车", "汽车"),
+    # 其他
+    ("房地产", "房地产"), ("地产", "房地产"), ("环保", "环保"), ("建筑", "建筑装饰"),
+    ("建材", "建筑材料"), ("家电", "家用电器"), ("农业", "农林牧渔"), ("养殖", "农林牧渔"),
+    ("纺织", "纺织服饰"), ("交通", "交通运输"), ("电力", "公用事业"), ("公用", "公用事业"),
+]
+
+# Broad-index keywords: if the ETF name/benchmark matches these, it's a
+# broad index with no single sector — return None explicitly (don't let a
+# stray substring like "300" pull it into a sector).
+_BROAD_INDEX_MARKERS = (
+    "沪深300", "中证300", "中证500", "中证800", "中证1000", "中证2000",
+    "上证50", "上证180", "上证综", "创业板", "科创", "深证成指", "深证100",
+    "全指", "A股", "MSCI", "国证2000", "中证全指", "央企", "国企", "红利", "价值", "成长",
+)
+
+
+def etf_to_sw(name: str, benchmark: str = "") -> str | None:
+    """Infer SW L1 industry for a sector ETF from its name + benchmark text.
+
+    Returns the SW L1 name, or None when (a) it's a broad index (no single
+    sector) or (b) no sector keyword matches. None means "don't gate" —
+    the advisor passes the rating through unchanged.
+    """
+    text = f"{name or ''} {benchmark or ''}"
+    if not text.strip():
+        return None
+    # Broad index → no single sector. But a sector keyword still wins if the
+    # name leads with it (e.g. "中证全指证券" is really 证券), so only bail to
+    # None on broad markers when NO sector keyword is present.
+    for kw, sw in _ETF_KEYWORD_TO_SW:
+        if kw in text:
+            return sw
+    for marker in _BROAD_INDEX_MARKERS:
+        if marker in text:
+            return None
+    return None
+
+
 def normalize_tushare(name: str) -> str | None:
     """Tushare legacy industry -> SW L1, or None if unmappable."""
     name = (name or "").strip()
