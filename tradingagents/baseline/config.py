@@ -79,6 +79,18 @@ class BaselineConfig:
     strat_ma_long: int = 60
     strat_lookback_days: int = 200           # calendar days fetched for regime features
 
+    # Drop DEFENSIVE from the *selector's* menu (it stays a fixed-strategy
+    # baseline). DEFENSIVE's 0.5 half-position is the "hedge" the LLM hides in
+    # instead of committing to its own regime read; removing it forces commit
+    # (TREND/MEAN_REVERT) or exit (CASH). This does NOT override the regime call.
+    selector_drop_defensive: bool = True
+
+    # Cache analyst (market/news) reports by (kind, ticker, date, model) in
+    # storage. They don't depend on the selector / policy switch, so iterating on
+    # the selector reuses them (≈3x faster) and the no-policy ablation reuses the
+    # policy arm's identical reports. Set False to always regenerate.
+    cache_reports: bool = True
+
     # --- Data windows ----------------------------------------------------
     market_lookback_days: int = 120          # calendar days of OHLCV context
     indicator_lookback_days: int = 30        # window of each indicator series shown

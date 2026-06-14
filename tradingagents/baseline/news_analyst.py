@@ -27,7 +27,18 @@ def _lookback(trade_date: str, days: int) -> str:
 
 
 def analyze_news(llm, ticker, trade_date, config) -> str:
-    """Return a news report (markdown) for ``ticker`` on ``trade_date``."""
+    """Return a news report (markdown), cached by (ticker, date, model)."""
+    from .report_cache import get_or_compute, report_key
+
+    key = report_key("news", ticker, trade_date, config.analyst_model, config.news_lookback_days)
+    return get_or_compute(
+        key,
+        lambda: _analyze_news_fresh(llm, ticker, trade_date, config),
+        enabled=getattr(config, "cache_reports", True),
+    )
+
+
+def _analyze_news_fresh(llm, ticker, trade_date, config) -> str:
     lookback_days = config.news_lookback_days
     start_date = _lookback(trade_date, lookback_days)
 

@@ -53,8 +53,8 @@ def select_strategy(
             f"{policy_signal.brief_text}\n"
         )
         policy_clause = (
-            "- **政策环境是 regime 的核心驱动**：强而新的政策顺风 + 价格确认 → 倾向趋势档（TREND_FAST/TREND）；"
-            "政策处于反转观察/分歧、或刚转空 → 倾向 DEFENSIVE/CASH；政策稳但价格背离 → 别急于追，偏 DEFENSIVE。"
+            "- **政策环境是 regime 的核心驱动**：强而新的政策顺风 + 价格确认 → 趋势档（TREND_FAST/TREND）；"
+            "政策刚转空 / 强力利空 + 价格直线阴跌 → CASH；政策反转观察但价格未确认 → 维持 MEAN_REVERT 观望、不要追趋势。"
             "注意政策方向常年偏多，**别只看方向，要看状态、强度与时效**。\n"
         )
     else:
@@ -66,11 +66,11 @@ def select_strategy(
         f"**选出最适配当前市场 regime 的一个策略**。被选中的策略会按其确定性规则自动给出仓位。\n\n"
         "## 策略菜单（每个都有当前仓位读数）\n"
         f"{render_candidates(candidates)}\n\n"
-        "## 选择原则\n"
-        "- 强趋势/突破启动（价格站上均线、动量为正、波动适中）→ TREND_FAST 或 TREND。\n"
-        "- 无趋势、箱体震荡、MA20 反复穿越、振幅大但动量近零 → MEAN_REVERT。\n"
-        "- 不确定/政策观察期/波动抬升但方向不明 → DEFENSIVE。\n"
-        "- 崩盘、强政策转空、深度回撤 + 高波动多重风险共振 → CASH。\n"
+        "## 选择原则（菜单只有 4 个，没有『折中半仓』选项——判断出 regime 就果断承诺，不要骑墙）\n"
+        "- **震荡市是默认**：无趋势、MA20 反复穿越、动量近零 → MEAN_REVERT。识别出震荡就承诺它，别因为『不确定』而犹豫。\n"
+        "- **确认的干净趋势**（价格站上 MA60、穿越少、MA20 斜率强、动量持续同向）→ TREND_FAST / TREND。\n"
+        "- **低穿越的直线下跌**（价格跌破 MA60、穿越少、稳定阴跌、没有像样反弹）→ CASH 空仓。\n"
+        "- ⚠️ **高穿越的『震荡式下跌』仍用 MEAN_REVERT 抄反弹**——频繁穿越=有反弹可吃，不要一看到深度回撤就 CASH 踏空反弹。CASH 只留给真正的直线阴跌。\n"
         f"{policy_clause}"
         "- 市场面/新闻面提供语境佐证，但最终只输出**一个**策略代号、置信度与理由。\n"
         + config.language_instruction()

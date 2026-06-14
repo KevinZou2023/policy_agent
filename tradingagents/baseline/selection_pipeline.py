@@ -157,22 +157,29 @@ class SelectionAgent:
             ma_long=self.config.strat_ma_long,
         )
         candidates = run_all_strategies(closes, features)
+        # The selector's menu drops DEFENSIVE (the 0.5 "hedge" the LLM hides in)
+        # so it must commit to its regime read; DEFENSIVE stays in `candidates`
+        # for attribution + as a fallback target.
+        if self.config.selector_drop_defensive:
+            menu = {c: o for c, o in candidates.items() if c is not StrategyChoice.DEFENSIVE}
+        else:
+            menu = candidates
         logger.info("select: %s @ %s — %s", ticker, trade_date, render_features(features))
 
-        # Policy gate is non-LLM; the two analyst reports run in parallel.
-        logger.info("select: %s @ %s — policy gate (前置)", ticker, trade_date)
-        policy_signal = evaluate_policy(ticker, trade_date, self.config)
-
-        logger.info("select: %s @ %s — market + news agents (parallel)", ticker, trade_date)
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"select-{ticker}-{trade_date}") as ex:
+        # Market, news, and the policy gate are mutually independent → run all
+        # three concurrently; the selector waits for all of them.
+        logger.info("select: %s @ %s — market + news + policy (parallel)", ticker, trade_date)
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix=f"select-{ticker}-{trade_date}") as ex:
             market_f = ex.submit(analyze_market, self.market_llm, ticker, trade_date, self.config)
             news_f = ex.submit(analyze_news, self.news_llm, ticker, trade_date, self.config)
+            policy_f = ex.submit(evaluate_policy, ticker, trade_date, self.config)
             market_report = market_f.result()
             news_report = news_f.result()
+            policy_signal = policy_f.result()
 
         logger.info("select: %s @ %s — strategy selector", ticker, trade_date)
         verdict = select_strategy(
-            self.selector_llm, ticker, trade_date, features, candidates,
+            self.selector_llm, ticker, trade_date, features, menu,
             market_report, news_report, policy_signal, self.config,
         )
 
