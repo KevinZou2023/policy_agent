@@ -57,6 +57,11 @@ from .china.tushare_news import (
     get_global_news as get_tushare_global_news,
 )
 from .china._tushare_common import TushareConfigError, TushareQuotaError
+from .china.etf_market import (
+    get_stock_data as get_etf_stock,
+    get_indicators as get_etf_indicators,
+    is_etf_symbol,
+)
 from .china.ticker_utils import Market, detect_market
 
 # Configuration and routing logic
@@ -336,6 +341,13 @@ def route_to_vendor(method: str, *args, **kwargs):
 
     if method not in VENDOR_METHODS:
         raise ValueError(f"Method '{method}' not supported")
+
+    ticker = _ticker_from_call(args, kwargs)
+    if ticker and is_etf_symbol(ticker) and method in {"get_stock_data", "get_indicators"}:
+        impl = get_etf_stock if method == "get_stock_data" else get_etf_indicators
+        result = impl(*args, **kwargs)
+        _cache.store(method, args, kwargs, result)
+        return result
 
     cached = _cache.load(method, args, kwargs)
     if cached is not None:

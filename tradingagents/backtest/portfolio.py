@@ -2,8 +2,8 @@
 
 Three preset cost policies cover the common A-share cases:
 
-* :data:`STOCK_COSTS` — common stocks: T+1, 0.1% stamp duty on sell,
-  default 万3 commission with a 5 yuan floor.
+* :data:`STOCK_COSTS` — common stocks: T+1, 0.05% stamp duty on sell,
+  万0.5 commission with no minimum, matching the project-wide research default.
 * :data:`ETF_COSTS` — equity ETFs (沪深300, 中证500, 行业 ETF, etc.):
   T+1 since the 2023 SSE/SZSE rule change, no stamp duty, low commission
   (default 万0.5). This is the right default for the vast majority of
@@ -39,9 +39,9 @@ class TradingCosts:
     cross-border / commodity / money / bond ETFs are T+0 (``=0``).
     """
 
-    commission_rate: float = 0.0003   # 万三
-    min_commission: float = 5.0       # 最低 5 元
-    stamp_duty_rate: float = 0.001    # 千一, 卖出
+    commission_rate: float = 0.00005  # 万0.5
+    min_commission: float = 0.0       # 研究回测默认不设最低佣金
+    stamp_duty_rate: float = 0.0005   # 万五, 卖出(2023-08-28 起)
     slippage_bps: float = 0.0         # 1 bp = 0.01%
     lock_days: int = 1                # T+1 by default
     lot_size: int = 100               # A 股一手 100 股
@@ -52,7 +52,8 @@ class TradingCosts:
         return self.slippage_bps * 0.0001
 
 
-# Stocks: default A-share equity behavior.
+# Stocks: default A-share equity behavior. Commission is aligned with ETF_COSTS
+# for research comparisons; stamp duty remains stock-only.
 STOCK_COSTS = TradingCosts()
 
 # Equity ETFs (沪深300, 行业 ETF, etc.) — T+1 since the 2023 SSE/SZSE
@@ -286,12 +287,15 @@ class Portfolio:
 
         Buy side leaves room for commission + slippage so a 100% target
         doesn't get rejected for being one cent short of available cash.
-        Shares are rounded down to a whole ``lot_size``.
+        Buys are rounded down to a whole ``lot_size``. Sells are not lot-rounded:
+        A-share accounts can sell existing odd-lot shares, so a target exit must
+        be able to liquidate holdings created by corporate actions or imports.
         """
         if planned_price <= 0:
             return OrderSide.BUY, 0
         target_value = target_weight * self.equity()
-        current_value = self.position(ts_code).market_value()
+        pos = self.position(ts_code)
+        current_value = pos.market_value()
         delta_value = target_value - current_value
         side = OrderSide.BUY if delta_value > 0 else OrderSide.SELL
 
@@ -304,6 +308,13 @@ class Portfolio:
             budget = max(0.0, budget * (1.0 - fee_buffer) - self.costs.min_commission)
 
         raw_shares = budget / planned_price
+        if side is OrderSide.SELL:
+            available = self.free_shares(ts_code)
+            if target_weight <= 0:
+                return side, available
+            shares = min(available, int(math.floor(raw_shares)))
+            return side, shares
+
         shares = int(math.floor(raw_shares / self.costs.lot_size) * self.costs.lot_size)
         return side, shares
 

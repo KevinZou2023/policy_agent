@@ -127,6 +127,53 @@ POLICY_NAME_TO_SW: dict[str, str] = {
 }
 
 
+# --- Sector ETF → SW L1 --------------------------------------------------
+# ETFs aren't in stock_basic, so they have no `industry` field. Infer the
+# sector from fund name + tracked-index text. Broad-index ETFs intentionally
+# return None because there is no single industry policy memory to attach.
+_ETF_KEYWORD_TO_SW: list[tuple[str, str]] = [
+    ("医药", "医药生物"), ("医疗", "医药生物"), ("生物", "医药生物"), ("创新药", "医药生物"),
+    ("中药", "医药生物"), ("疫苗", "医药生物"),
+    ("新能源车", "电力设备"), ("新能源汽车", "电力设备"), ("光伏", "电力设备"),
+    ("风电", "电力设备"), ("储能", "电力设备"), ("电池", "电力设备"), ("新能源", "电力设备"),
+    ("电力设备", "电力设备"),
+    ("半导体", "电子"), ("芯片", "电子"), ("集成电路", "电子"), ("消费电子", "电子"),
+    ("电子", "电子"),
+    ("计算机", "计算机"), ("软件", "计算机"), ("云计算", "计算机"), ("人工智能", "计算机"),
+    ("大数据", "计算机"), ("传媒", "传媒"), ("游戏", "传媒"), ("通信", "通信"), ("5G", "通信"),
+    ("证券", "非银金融"), ("券商", "非银金融"), ("保险", "非银金融"), ("银行", "银行"),
+    ("金融", "非银金融"),
+    ("酒", "食品饮料"), ("食品", "食品饮料"), ("饮料", "食品饮料"), ("消费", "食品饮料"),
+    ("有色", "有色金属"), ("黄金", "有色金属"), ("稀土", "有色金属"), ("煤炭", "煤炭"),
+    ("钢铁", "钢铁"), ("石油", "石油石化"), ("化工", "基础化工"),
+    ("军工", "国防军工"), ("国防", "国防军工"), ("航空", "国防军工"), ("机械", "机械设备"),
+    ("机器人", "机械设备"), ("汽车", "汽车"),
+    ("房地产", "房地产"), ("地产", "房地产"), ("环保", "环保"), ("建筑", "建筑装饰"),
+    ("建材", "建筑材料"), ("家电", "家用电器"), ("农业", "农林牧渔"), ("养殖", "农林牧渔"),
+    ("纺织", "纺织服饰"), ("交通", "交通运输"), ("电力", "公用事业"), ("公用", "公用事业"),
+]
+
+_BROAD_INDEX_MARKERS = (
+    "沪深300", "中证300", "中证500", "中证800", "中证1000", "中证2000",
+    "上证50", "上证180", "上证综", "创业板", "科创", "深证成指", "深证100",
+    "全指", "A股", "MSCI", "国证2000", "中证全指", "央企", "国企", "红利", "价值", "成长",
+)
+
+
+def etf_to_sw(name: str, benchmark: str = "") -> str | None:
+    """Infer SW L1 industry for a sector ETF from name + benchmark text."""
+    text = f"{name or ''} {benchmark or ''}"
+    if not text.strip():
+        return None
+    for kw, sw in _ETF_KEYWORD_TO_SW:
+        if kw in text:
+            return sw
+    for marker in _BROAD_INDEX_MARKERS:
+        if marker in text:
+            return None
+    return None
+
+
 def normalize_tushare(name: str) -> str | None:
     """Tushare legacy industry -> SW L1, or None if unmappable."""
     name = (name or "").strip()

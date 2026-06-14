@@ -41,9 +41,12 @@ from threading import Lock
 from typing import Any, Optional
 
 from tradingagents.integrations.industry_mapping import (
+    etf_to_sw,
     normalize_policy_industry,
     normalize_tushare,
 )
+
+_ETF_CODE_RE = re.compile(r"^(5\d{5}|1[56]\d{4})$")
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,26 @@ def _lookup_industry_uncached(ticker: str) -> Optional[str]:
     except ImportError:
         return None
     ts_code = normalize_for_tushare(ticker)
+
+    # ETFs live in fund_basic, not stock_basic. Sector ETFs can be mapped to a
+    # policy industry from their fund name / benchmark; broad-index ETFs remain
+    # unmapped and therefore bypass the policy gate.
+    if _ETF_CODE_RE.match(ts_code.split(".")[0]):
+        try:
+            pro = get_tushare_pro()
+            df = ts_call(lambda: pro.fund_basic(ts_code=ts_code))
+        except Exception as e:  # pragma: no cover - network errors not under test
+            logger.warning("policy_gate: Tushare fund_basic failed for %s: %s", ticker, e)
+            return None
+        if df is None or df.empty:
+            return None
+        row = df.iloc[0]
+        name = str(row.get("name") or "")
+        benchmark = str(row.get("benchmark") or "")
+        industry = etf_to_sw(name, benchmark)
+        logger.info("policy_gate: ETF %s (%s / %s) -> industry %s", ticker, name, benchmark, industry)
+        return industry
+
     try:
         pro = get_tushare_pro()
         df = ts_call(lambda: pro.stock_basic(ts_code=ts_code, fields="ts_code,industry"))
@@ -160,6 +183,28 @@ class PolicyGateAdvisor:
         state = state_machine.compute_state(industry, store, report, decision_date)
         return trade_gate.judge(state, action)
 
+    def brief(self, ticker: str, decision_date: datetime) -> Optional[str]:
+        """Return a PIT-safe policy-state brief for trader/calibrator prompts."""
+        from datetime import timedelta
+        from policy_gate import conflict, state_machine
+        from policy_gate.pipeline import tick_industry
+
+        industry = _lookup_industry(ticker)
+        if not industry:
+            return None
+        store = self._store_for(decision_date)
+        try:
+            tick_industry(industry, decision_date, store)
+        except Exception as e:  # pragma: no cover - defensive
+            logger.warning("policy_gate.brief tick_industry failed %s/%s: %s", industry, decision_date, e)
+            return None
+        report = conflict.detect(industry, store)
+        state = state_machine.compute_state(industry, store, report, decision_date)
+        since = decision_date - timedelta(days=90)
+        events = store.find_events(industry=industry, since=since, until=decision_date)
+        events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
+        return _format_brief(industry, state, events)
+
 
 _advisor_singleton: Optional[PolicyGateAdvisor] = None
 _advisor_init_lock = Lock()
@@ -203,6 +248,37 @@ _RATING_CANON: dict[str, str] = {
     "UNDERWEIGHT": "Underweight",
     "SELL": "Sell",
 }
+
+_STATE_CN = {
+    "reversed": "政策反转(方向已切换)",
+    "mid_reversal_watch": "中期反转观察(切换进行中)",
+    "short_conflict": "短期与中长期分歧",
+    "stable_positive": "稳定偏多",
+    "stable_negative": "稳定偏空",
+}
+_DIR_CN = {"positive": "利好", "negative": "利空", "neutral": "中性"}
+_PERIOD_CN = {"long": "长期", "mid": "中期", "short": "短期"}
+
+
+def _format_brief(industry: str, state, events) -> str:
+    lines = [
+        f"【政策面 · {industry}】(point-in-time，仅含已发布政策事件)",
+        f"政策状态: {_STATE_CN.get(state.state, state.state)}  (置信度 {state.confidence:.2f})",
+        f"方向偏好: 长期 {state.long_bias:+.2f} / 中期 {state.mid_bias:+.2f} / 短期 {state.short_bias:+.2f}  (-1看空 ~ +1看多)",
+    ]
+    if events:
+        lines.append("近期关键政策:")
+        for ev in events:
+            d = ev.pub_date.strftime("%Y-%m-%d")
+            per = _PERIOD_CN.get(ev.period, ev.period)
+            dr = _DIR_CN.get(ev.direction, ev.direction)
+            evid = (ev.evidence[0] if getattr(ev, "evidence", None) else "")[:70]
+            lines.append(f"  - {d} [{per}/{dr}/强度{ev.strength:.1f}] {ev.theme}: {evid}")
+    lines.append(
+        "说明: 本标的为行业板块 ETF，覆盖该板块成分股，行业政策对其有直接传导。"
+        "请将上述政策面与技术面、新闻面并列作为决策依据，同时仍需结合价格趋势确认时点。"
+    )
+    return "\n".join(lines)
 
 
 def apply_to_final_signal(
