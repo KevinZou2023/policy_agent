@@ -28,14 +28,34 @@ the backtest engine, so its output drops straight into the existing
 from __future__ import annotations
 
 from .config import BaselineConfig
+from .calibration_pipeline import CalibrationAgent, CalibrationResult
 from .pipeline import BaselineAgent, BaselineResult
-from .schemas import BaselineAction, BaselineDecision, PolicySignal
+from .selection_pipeline import SelectionAgent, SelectionResult
+from .schemas import (
+    BaselineAction,
+    BaselineDecision,
+    BaseSignal,
+    CalibrationSignal,
+    PolicySignal,
+    RegimeFeatures,
+    SelectorVerdict,
+    StrategyChoice,
+)
 
 __all__ = [
     "BaselineAgent",
     "BaselineResult",
+    "CalibrationAgent",
+    "CalibrationResult",
+    "SelectionAgent",
+    "SelectionResult",
     "BaselineConfig",
     "BaselineDecision",
     "BaselineAction",
+    "BaseSignal",
+    "CalibrationSignal",
     "PolicySignal",
+    "RegimeFeatures",
+    "SelectorVerdict",
+    "StrategyChoice",
 ]

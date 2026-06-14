@@ -63,6 +63,22 @@ class BaselineConfig:
     use_policy: bool = True
     policy_events_path: Optional[str] = field(default_factory=_default_events_path)
 
+    # --- Technical base (calibration architecture) -----------------------
+    # The MA-trend rule that produces base_position; the calibration agents
+    # nudge it. signal_scale = the price-vs-MA gap (fraction) that saturates the
+    # trend strength to ±1 (5% above the MA ≈ full base_position 1.0).
+    base_ma_window: int = 20
+    base_signal_scale: float = 0.05
+
+    # --- Strategy-selection architecture ---------------------------------
+    # The agent picks one of these archetypes' MAs each period; the chosen
+    # strategy then emits the position deterministically. strat_lookback_days
+    # must comfortably contain ma_long + the slope window across A-share holidays.
+    strat_ma_fast: int = 10
+    strat_ma_std: int = 20
+    strat_ma_long: int = 60
+    strat_lookback_days: int = 200           # calendar days fetched for regime features
+
     # --- Data windows ----------------------------------------------------
     market_lookback_days: int = 120          # calendar days of OHLCV context
     indicator_lookback_days: int = 30        # window of each indicator series shown

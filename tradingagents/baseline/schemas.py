@@ -102,6 +102,174 @@ def render_baseline_decision(decision: BaselineDecision) -> str:
     )
 
 
+class BaseSignal(BaseModel):
+    """Deterministic MA-trend base — the "传统策略" the agents calibrate around.
+
+    Computed **without an LLM** from the close series up to (and including)
+    ``trade_date`` (PIT-safe). ``base_position`` is the position a plain MA-trend
+    rule would take; the three calibration agents then nudge it up or down and
+    the trader produces the final size.
+
+    ``base_signal`` ∈ [-1, +1] is a smooth trend strength: ``+1`` ≈ price a full
+    ``signal_scale`` (default 5%) above the MA, ``-1`` ≈ a full scale below, ``0``
+    sitting exactly on it. ``base_position`` = ``0.5 * (base_signal + 1)`` maps
+    that onto [0, 1] — neutral 0.5 at the line, leaning long above, light below.
+    When the window is too short / data is missing, ``available=False`` and the
+    base degrades to neutral 0.5 (the trader is told the base is unavailable).
+    """
+
+    available: bool = False
+    close: Optional[float] = None
+    ma: Optional[float] = None
+    ma_window: int = 20
+    gap_pct: Optional[float] = None     # (close - ma) / ma
+    base_signal: float = 0.0            # [-1, +1] trend strength
+    base_position: float = 0.5          # [0, 1] position a pure MA-trend rule takes
+    n_bars: int = 0                     # close bars actually used
+    note: Optional[str] = None          # why unavailable, when it is
+
+
+class CalibrationVerdict(BaseModel):
+    """One calibration agent's structured output (the LLM-bound schema).
+
+    Field descriptions double as the model's output instructions, same pattern
+    as :class:`BaselineDecision`.
+    """
+
+    signal: float = Field(
+        ge=-1.0,
+        le=1.0,
+        description=(
+            "相对【技术 base 仓位】的校准方向与强度，-1~+1。"
+            "+1 = 本维度强烈支持比 base 更激进做多（加仓）；"
+            "-1 = 强烈支持比 base 更防守（减仓/规避）；0 = 中性、不改变 base。"
+            "注意：这是对趋势 base 的『修正量』，不是独立的买卖方向判断。"
+        ),
+    )
+    confidence: float = Field(
+        ge=0.0,
+        le=1.0,
+        description=(
+            "本维度判断的置信度，0~1。证据明确且强→高；信息模糊、缺数据或为宽基/无相关事件→低。"
+        ),
+    )
+    reasoning: str = Field(
+        description="2~3 句中文，给出本维度支持加仓 / 减仓 / 中性的具体依据（引数字或事件）。",
+    )
+
+
+class CalibrationSignal(BaseModel):
+    """A :class:`CalibrationVerdict` tagged with its dimension + availability.
+
+    ``available=False`` (signal 0 / confidence 0) means the dimension had nothing
+    to say — e.g. the policy gate has no industry mapping for a broad-index ETF.
+    The trader treats it as a no-op rather than a neutral vote.
+    """
+
+    dimension: str = ""                 # "market" / "news" / "policy"
+    available: bool = True
+    signal: float = 0.0
+    confidence: float = 0.0
+    reasoning: str = ""
+
+    @classmethod
+    def from_verdict(cls, dimension: str, verdict: "CalibrationVerdict") -> "CalibrationSignal":
+        return cls(
+            dimension=dimension,
+            available=True,
+            signal=verdict.signal,
+            confidence=verdict.confidence,
+            reasoning=verdict.reasoning,
+        )
+
+    @classmethod
+    def unavailable(cls, dimension: str, reason: str = "") -> "CalibrationSignal":
+        return cls(dimension=dimension, available=False, signal=0.0, confidence=0.0, reasoning=reason)
+
+
+class StrategyChoice(str, Enum):
+    """The fixed, a-priori strategy menu the selector picks from (hard select).
+
+    Deliberately small + discrete so the agent's job is a *contextual
+    classification* (which regime are we in → which archetype fits), not freeform
+    signal generation. Each maps to a deterministic, PIT-safe rule in
+    ``strategy_lib`` that emits a target position on its own.
+    """
+
+    TREND_FAST = "TREND_FAST"      # MA10 binary 0/1 — aggressive trend, early but whippy
+    TREND = "TREND"                # MA20 binary 0/1 — standard trend
+    DEFENSIVE = "DEFENSIVE"        # MA60, half size — slow, conservative, fewer whipsaws
+    MEAN_REVERT = "MEAN_REVERT"    # fade extremes — wins in range-bound chop
+    CASH = "CASH"                  # flat / risk-off — capital preservation
+
+
+# One-line descriptions surfaced to the selector so the menu is self-documenting.
+STRATEGY_MENU: dict[str, str] = {
+    "TREND_FAST": "激进趋势：价格站上 MA10 满仓、跌破空仓。反应快、能早进早出，但震荡市易被反复打脸。适合强趋势/突破启动。",
+    "TREND": "标准趋势：价格站上 MA20 满仓、跌破空仓。趋势市的稳健默认档。",
+    "DEFENSIVE": "防御：价格站上 MA60 才半仓、否则空仓。滞后但稳，回撤小。适合不确定/政策观察期。",
+    "MEAN_REVERT": "均值回归：价格远低于均线时加仓抄、远高于时减仓。适合无趋势的箱体震荡，与趋势策略相反。",
+    "CASH": "空仓：完全规避。适合崩盘、强政策转空、或多重风险共振时的资本保全。",
+}
+
+
+class StrategyOutput(BaseModel):
+    """What one deterministic strategy archetype proposes for this date."""
+
+    name: str
+    target_position: float = Field(ge=0.0, le=1.0)
+    rationale: str = ""
+
+
+class RegimeFeatures(BaseModel):
+    """Deterministic, PIT-safe market-regime features (no LLM).
+
+    Fed to the selector as structured context so its choice is grounded in
+    numbers (classification), and logged for attribution.
+    """
+
+    available: bool = False
+    close: Optional[float] = None
+    ma10: Optional[float] = None
+    ma20: Optional[float] = None
+    ma60: Optional[float] = None
+    gap_ma20: Optional[float] = None       # (close - ma20) / ma20
+    ma20_slope: Optional[float] = None     # 20-bar slope of MA20, fractional
+    above_ma20: Optional[bool] = None
+    above_ma60: Optional[bool] = None
+    ret_20: Optional[float] = None         # 20-bar momentum
+    vol_20: Optional[float] = None         # stdev of daily returns, 20 bars
+    vol_regime: Optional[float] = None     # vol_20 / median rolling vol (>1 = high vol)
+    drawdown: Optional[float] = None       # from rolling peak-to-date
+    rsi_14: Optional[float] = None
+    ma20_crossings: Optional[int] = None   # # of MA20 sign-flips in last 40 bars (chop/whipsaw)
+    range_ratio: Optional[float] = None    # (max-min)/mean over 20 bars
+    n_bars: int = 0
+    note: Optional[str] = None
+
+
+class SelectorVerdict(BaseModel):
+    """The strategy selector's structured choice (the LLM-bound schema)."""
+
+    strategy: StrategyChoice = Field(
+        description=(
+            "从策略菜单中**严格选择一个**最适配当前 regime 的策略代号："
+            "TREND_FAST / TREND / DEFENSIVE / MEAN_REVERT / CASH。"
+        ),
+    )
+    confidence: float = Field(
+        ge=0.0,
+        le=1.0,
+        description="对本次选择的置信度，0~1。regime 特征、市场/新闻/政策三方越一致，置信度越高；信号矛盾时调低。",
+    )
+    rationale: str = Field(
+        description=(
+            "2~4 句中文，说明为何选这个策略：必须点到 regime 特征（趋势/波动/震荡度）"
+            "以及市场面/新闻面/政策面各自如何影响判断，尤其政策环境如何左右 regime。"
+        ),
+    )
+
+
 class PolicySignal(BaseModel):
     """Front-positioned policy gate result handed to the trader.
 

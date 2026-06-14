@@ -29,8 +29,10 @@ from typing import Callable, Dict, List, Optional
 from tradingagents import storage
 from tradingagents.backtest.trade_calendar import trading_days
 
+from .calibration_pipeline import CalibrationAgent, CalibrationResult
 from .config import BaselineConfig
 from .pipeline import BaselineAgent, BaselineResult
+from .selection_pipeline import SelectionAgent, SelectionResult
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +68,18 @@ def build_dates(start_date: str, end_date: str, frequency: str = "weekly", excha
 class BaselineBatchRunner:
     """Run the baseline over many (ticker, date) pairs and persist the results."""
 
-    def __init__(self, config: Optional[BaselineConfig] = None):
+    _SOURCES = {
+        "baseline": "baseline_agent",
+        "calibrated": "baseline_calib",
+        "selection": "baseline_selector",
+    }
+
+    def __init__(self, config: Optional[BaselineConfig] = None, *, mode: str = "baseline"):
         self.config = config or BaselineConfig()
+        if mode not in self._SOURCES:
+            raise ValueError(f"unknown baseline mode {mode!r} (expected one of {list(self._SOURCES)})")
+        self.mode = mode
+        self.source = self._SOURCES[mode]
 
     def run(
         self,
@@ -78,7 +90,7 @@ class BaselineBatchRunner:
         concurrency: int = 1,
         persist: bool = True,
         demo_only: bool = True,
-        progress: Optional[Callable[[str, "BaselineResult | None", Optional[str]], None]] = None,
+        progress: Optional[Callable[[str, "BaselineResult | CalibrationResult | None", Optional[str]], None]] = None,
     ) -> Dict:
         """Execute the baseline for each date; return a summary dict.
 
@@ -97,7 +109,11 @@ class BaselineBatchRunner:
             self._upsert_run(run_id, ticker, dates, status="running", demo_only=demo_only)
 
         # One agent per worker so LLM clients aren't shared across threads.
-        agents = [BaselineAgent(self.config) for _ in range(n_workers)]
+        agent_cls = {
+            "calibrated": CalibrationAgent,
+            "selection": SelectionAgent,
+        }.get(self.mode, BaselineAgent)
+        agents = [agent_cls(self.config) for _ in range(n_workers)]
 
         date_queue: "queue.Queue[str]" = queue.Queue()
         for d in dates:
@@ -127,7 +143,7 @@ class BaselineBatchRunner:
                     continue
 
                 if persist:
-                    _persist_decision(result, decision_run_id=run_id, demo_only=demo_only)
+                    _persist_decision(result, decision_run_id=run_id, demo_only=demo_only, source=self.source)
                 with lock:
                     ratings[date] = result.rating
                     confidences[date] = result.decision.confidence
@@ -155,6 +171,15 @@ class BaselineBatchRunner:
             "demo_only": demo_only,
         }
 
+    def _analysts(self) -> List[str]:
+        """Components recorded on the run doc (mode-aware, for attribution)."""
+        base = ["market", "news"]
+        if self.config.use_policy:
+            base = base + ["policy"]
+        if self.mode == "selection":
+            base = base + ["selector"]
+        return base
+
     def _upsert_run(self, run_id, ticker, dates, *, status, demo_only, decision_count=0, error_count=0) -> None:
         docs = storage.docs()
         body = {
@@ -164,11 +189,12 @@ class BaselineBatchRunner:
             "start_date": dates[0] if dates else "",
             "end_date": dates[-1] if dates else "",
             "frequency": "custom",
-            "analysts": ["market", "news", "policy"] if self.config.use_policy else ["market", "news"],
+            "analysts": self._analysts(),
             "strict": not demo_only,
             "demo_only": demo_only,
             "status": status,
-            "source": "baseline_agent",
+            "source": self.source,
+            "mode": self.mode,
             "created_at": _now_iso(),
             "finished_at": _now_iso() if status == "completed" else None,
             "llm_provider": self.config.llm_provider,
@@ -184,9 +210,15 @@ class BaselineBatchRunner:
             docs.update("decision_runs", run_id, body)
 
 
-def _persist_decision(result: BaselineResult, *, decision_run_id: str, demo_only: bool) -> None:
+def _persist_decision(
+    result: BaselineResult | CalibrationResult,
+    *,
+    decision_run_id: str,
+    demo_only: bool,
+    source: str,
+) -> None:
     docs = storage.docs()
-    body = result.to_decision_doc(decision_run_id=decision_run_id, demo_only=demo_only)
+    body = result.to_decision_doc(decision_run_id=decision_run_id, demo_only=demo_only, source=source)
     _id = body["_id"]
     if docs.get("daily_decisions", _id) is None:
         docs.insert("daily_decisions", body)

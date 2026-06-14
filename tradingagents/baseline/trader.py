@@ -25,7 +25,8 @@ import re
 
 from tradingagents.agents.utils.structured import bind_structured
 
-from .schemas import BaselineAction, BaselineDecision
+from .base_signal import render_base_signal
+from .schemas import BaselineAction, BaselineDecision, BaseSignal, CalibrationSignal
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,72 @@ def decide(llm, ticker, trade_date, market_report, news_report, policy_signal, c
         return decision
 
     logger.warning("BaselineTrader: structured output unavailable after %d attempts; using free-text fallback", _STRUCTURED_ATTEMPTS)
+    free_text = llm.invoke(messages).content
+    return _parse_fallback(free_text)
+
+
+def _fmt_calibration(cal: CalibrationSignal) -> str:
+    """One bullet describing a dimension's calibration for the trader prompt."""
+    label = {"market": "市场面", "news": "新闻面", "policy": "政策面"}.get(cal.dimension, cal.dimension)
+    if not cal.available:
+        return f"- 【{label}】不可用（{cal.reasoning or '无相关信息'}）——不参与本次校准。"
+    lean = "支持加仓" if cal.signal > 0.05 else ("支持减仓/防守" if cal.signal < -0.05 else "中性")
+    return (
+        f"- 【{label}】signal={cal.signal:+.2f}（{lean}），confidence={cal.confidence:.2f}\n"
+        f"    理由：{cal.reasoning}"
+    )
+
+
+def decide_calibrated(
+    llm,
+    ticker: str,
+    trade_date: str,
+    base: BaseSignal,
+    calibrations: list[CalibrationSignal],
+    config,
+) -> BaselineDecision:
+    """Calibration-architecture trader.
+
+    The technical MA-trend rule gives a ``base_position``; the News / Market /
+    Policy agents each return a calibration *relative to that base* (``signal`` ∈
+    [-1, +1], confidence). The trader weighs the base against the three
+    calibrations **itself** — no hard-coded weights — and emits the final size.
+    """
+    base_block = render_base_signal(base)
+    calib_block = "\n".join(_fmt_calibration(c) for c in calibrations) or "（无校准意见）"
+
+    system_message = (
+        "你是一名 A 股交易决策 agent，采用『传统策略给基准仓位 + 多 agent 校准』的框架。\n"
+        "【技术 base】是一条 MA 趋势规则给出的基准仓位（base_position，0~1），它是你的**锚点**。\n"
+        "【校准意见】是市场面/新闻面/政策面三个 agent 各自给出的、**相对 base 的修正**：signal>0 主张比 base "
+        "更激进做多、signal<0 主张更防守减仓、≈0 中性；每条带 confidence。\n\n"
+        "你的任务：在 base_position 的基础上，综合三份校准，**自行权衡**得出最终目标仓位——\n"
+        "- 不要机械地把三个 signal 等权相加；按情境判断哪一维更可信、更该听（例如政策强烈转空且新闻印证时，"
+        "即便价格趋势 base 偏多也应明显下调仓位；多份高 confidence 校准一致时修正幅度应更大）。\n"
+        "- 校准整体偏中性 / 低 confidence 时，最终仓位应贴近 base_position。\n"
+        "- 三者矛盾时，在理由中说明你如何取舍，并相应降低 confidence。\n"
+        "- final target_position 仍须与 action 自洽：明显低于 base→SELL，明显高于 base→BUY，基本维持 base→HOLD。\n"
+        "输出字段：action（BUY/HOLD/SELL）、target_position（0~1 最终目标仓位）、confidence（0~1）、"
+        "reasoning（理由，须说明你如何从 base 出发、采纳/否决了哪些校准）。"
+        + config.language_instruction()
+    )
+    user_message = (
+        f"标的：{ticker}    决策日：{trade_date}\n\n"
+        f"## 技术 base（趋势锚点）\n{base_block}\n\n"
+        f"## 三份校准意见（相对 base 的修正）\n{calib_block}\n\n"
+        "请从 base_position 出发，综合校准，给出最终交易决策。"
+    )
+    messages = [
+        {"role": "system", "content": system_message},
+        {"role": "user", "content": user_message},
+    ]
+
+    decision = _invoke_structured(llm, messages)
+    if decision is not None:
+        return decision
+
+    logger.warning("CalibratedTrader: structured output unavailable after %d attempts; free-text fallback",
+                   _STRUCTURED_ATTEMPTS)
     free_text = llm.invoke(messages).content
     return _parse_fallback(free_text)
 
