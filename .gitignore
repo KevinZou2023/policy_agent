@@ -212,6 +212,13 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
+# codex working dirs: track only top-level .py scripts, ignore all outputs
+# (metrics json / result txt / logs / raw_responses / __pycache__)
+codex_tmp/*
+codex_v3_work/*
+!codex_tmp/*.py
+!codex_v3_work/*.py
+
 # PyCharm
 #   JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #   be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
