@@ -273,7 +273,22 @@ def _format_brief(industry: str, state, events) -> str:
             per = _PERIOD_CN.get(ev.period, ev.period)
             dr = _DIR_CN.get(ev.direction, ev.direction)
             evid = (ev.evidence[0] if getattr(ev, "evidence", None) else "")[:70]
-            lines.append(f"  - {d} [{per}/{dr}/强度{ev.strength:.1f}] {ev.theme}: {evid}")
+            quality = []
+            rel = getattr(ev, "ticker_relevance", None)
+            typ = getattr(ev, "tradability_type", None)
+            urg = getattr(ev, "urgency", None)
+            if rel and rel != "unknown":
+                quality.append(f"相关性={rel}")
+            if typ and typ != "unknown":
+                quality.append(f"类型={typ}")
+            if urg and urg != "unknown":
+                quality.append(f"急性={urg}")
+            if getattr(ev, "is_routine", False):
+                quality.append("例行")
+            if getattr(ev, "is_repeat_policy", False):
+                quality.append("重复")
+            q = ("; " + "/".join(quality)) if quality else ""
+            lines.append(f"  - {d} [{per}/{dr}/强度{ev.strength:.1f}{q}] {ev.theme}: {evid}")
     lines.append(
         "说明: 本标的为行业板块 ETF，覆盖该板块成分股，行业政策对其有直接传导。"
         "请将上述政策面与技术面、新闻面并列作为决策依据，同时仍需结合价格趋势确认时点。"
