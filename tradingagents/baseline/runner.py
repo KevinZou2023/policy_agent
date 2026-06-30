@@ -31,7 +31,9 @@ from tradingagents.backtest.trade_calendar import trading_days
 
 from .calibration_pipeline import CalibrationAgent, CalibrationResult
 from .config import BaselineConfig
+from .modulation_pipeline import ModulationAgent, ModulationResult
 from .pipeline import BaselineAgent, BaselineResult
+from .policy_offense_pipeline import PolicyOffenseAgent, PolicyOffenseResult
 from .selection_pipeline import SelectionAgent, SelectionResult
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,8 @@ class BaselineBatchRunner:
         "baseline": "baseline_agent",
         "calibrated": "baseline_calib",
         "selection": "baseline_selector",
+        "modulation": "policy_modulation",
+        "policy_offense": "policy_offense",
     }
 
     def __init__(self, config: Optional[BaselineConfig] = None, *, mode: str = "baseline"):
@@ -90,7 +94,7 @@ class BaselineBatchRunner:
         concurrency: int = 1,
         persist: bool = True,
         demo_only: bool = True,
-        progress: Optional[Callable[[str, "BaselineResult | CalibrationResult | None", Optional[str]], None]] = None,
+        progress: Optional[Callable[[str, "BaselineResult | CalibrationResult | ModulationResult | PolicyOffenseResult | None", Optional[str]], None]] = None,
     ) -> Dict:
         """Execute the baseline for each date; return a summary dict.
 
@@ -112,6 +116,8 @@ class BaselineBatchRunner:
         agent_cls = {
             "calibrated": CalibrationAgent,
             "selection": SelectionAgent,
+            "modulation": ModulationAgent,
+            "policy_offense": PolicyOffenseAgent,
         }.get(self.mode, BaselineAgent)
         agents = [agent_cls(self.config) for _ in range(n_workers)]
 
@@ -178,6 +184,10 @@ class BaselineBatchRunner:
             base = base + ["policy"]
         if self.mode == "selection":
             base = base + ["selector"]
+        if self.mode == "modulation":
+            base = base + ["policy_tradability_judge", "mean_revert_base"]
+        if self.mode == "policy_offense":
+            base = base + ["policy_tradability_judge", "policy_only_offense"]
         return base
 
     def _upsert_run(self, run_id, ticker, dates, *, status, demo_only, decision_count=0, error_count=0) -> None:
@@ -211,7 +221,7 @@ class BaselineBatchRunner:
 
 
 def _persist_decision(
-    result: BaselineResult | CalibrationResult,
+    result: BaselineResult | CalibrationResult | ModulationResult | PolicyOffenseResult,
     *,
     decision_run_id: str,
     demo_only: bool,

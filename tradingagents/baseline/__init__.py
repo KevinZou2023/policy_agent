@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from .config import BaselineConfig
 from .calibration_pipeline import CalibrationAgent, CalibrationResult
+from .modulation_pipeline import ModulationAgent, ModulationResult
+from .policy_offense_pipeline import PolicyOffenseAgent, PolicyOffenseResult
 from .pipeline import BaselineAgent, BaselineResult
 from .selection_pipeline import SelectionAgent, SelectionResult
 from .schemas import (
@@ -37,6 +39,7 @@ from .schemas import (
     BaseSignal,
     CalibrationSignal,
     PolicySignal,
+    PolicyTradeVerdict,
     RegimeFeatures,
     SelectorVerdict,
     StrategyChoice,
@@ -47,6 +50,10 @@ __all__ = [
     "BaselineResult",
     "CalibrationAgent",
     "CalibrationResult",
+    "ModulationAgent",
+    "ModulationResult",
+    "PolicyOffenseAgent",
+    "PolicyOffenseResult",
     "SelectionAgent",
     "SelectionResult",
     "BaselineConfig",
@@ -55,6 +62,7 @@ __all__ = [
     "BaseSignal",
     "CalibrationSignal",
     "PolicySignal",
+    "PolicyTradeVerdict",
     "RegimeFeatures",
     "SelectorVerdict",
     "StrategyChoice",

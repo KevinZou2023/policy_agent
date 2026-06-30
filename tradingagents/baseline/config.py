@@ -85,6 +85,24 @@ class BaselineConfig:
     # (TREND/MEAN_REVERT) or exit (CASH). This does NOT override the regime call.
     selector_drop_defensive: bool = True
 
+    # --- Policy modulation architecture ---------------------------------
+    # Fixed MEAN_REVERT base plus policy-only tilts. ``policy_max_tilt`` caps
+    # how much the policy judge can add/subtract from the deterministic MR
+    # position. ``policy_tradable_threshold`` can mute weak/constant policy
+    # briefs before sizing; keep it low until walk-forward evidence says
+    # otherwise.
+    policy_max_tilt: float = 0.5
+    policy_tradable_threshold: float = 0.0
+
+    # --- Policy offense architecture ------------------------------------
+    # Policy-only attack arm for leak/oracle diagnostics. Unlike modulation,
+    # this arm does not use MEAN_REVERT as the base; long tradable policy can
+    # directly create exposure, while neutral/short policy maps to cash in this
+    # long-only ETF setup.
+    policy_offense_threshold: float = 0.6
+    policy_offense_max_position: float = 1.0
+    policy_offense_sizing: str = "score"  # "score" => tradable*conviction, "binary" => max_position
+
     # Cache analyst (market/news) reports by (kind, ticker, date, model) in
     # storage. They don't depend on the selector / policy switch, so iterating on
     # the selector reuses them (≈3x faster) and the no-policy ablation reuses the

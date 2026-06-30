@@ -16,7 +16,7 @@ attribution in the comparison runs).
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -267,6 +267,39 @@ class SelectorVerdict(BaseModel):
             "2~4 句中文，说明为何选这个策略：必须点到 regime 特征（趋势/波动/震荡度）"
             "以及市场面/新闻面/政策面各自如何影响判断，尤其政策环境如何左右 regime。"
         ),
+    )
+
+
+class PolicyTradeVerdict(BaseModel):
+    """Policy-only verdict for whether a policy brief deserves a trade tilt.
+
+    This is intentionally narrower than the strategy selector: the LLM does not
+    pick a strategy or a position. It only judges whether the policy brief is
+    acute, concrete and tradeable enough to modulate a fixed MEAN_REVERT base.
+    Field descriptions double as structured-output instructions.
+    """
+
+    tradable: float = Field(
+        ge=0.0,
+        le=1.0,
+        description=(
+            "这条政策信号是否值得交易，0~1。高分=具体、急性、有明确受益/受损行业、有量级或时间窗口；"
+            "低分=空泛表态、例行风控、慢性支持、常数喊话或与本标的交易节奏无关。"
+        ),
+    )
+    direction: Literal["long", "short", "neutral"] = Field(
+        description=(
+            "只判断政策对本标的的可交易方向：long=政策可交易地利多；short=政策可交易地利空；"
+            "neutral=不可交易、方向不清或只是慢性背景。"
+        ),
+    )
+    conviction: float = Field(
+        ge=0.0,
+        le=1.0,
+        description="对 direction 与 tradable 判断的置信度，0~1。证据越具体、越贴近当前日期和行业，置信度越高。",
+    )
+    rationale: str = Field(
+        description="2~4 句中文，说明为什么这条政策可交易/不可交易，并点明急性事件、慢性支持或例行噪声的区分。",
     )
 
 
