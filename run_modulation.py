@@ -54,6 +54,8 @@ def cmd_single(args) -> int:
     print(f"  tradable        : {v.tradable:.2f}")
     print(f"  direction       : {v.direction}")
     print(f"  conviction      : {v.conviction:.2f}")
+    print(f"  expected_horizon: {v.expected_horizon}")
+    print(f"  already_priced  : {v.already_priced}")
     print(f"  base_mr         : {result.base_mr:.2f}")
     print(f"  policy_adj      : {result.policy_adj:+.2f}")
     print(f"  final_position  : {result.final_position:.2f}")
@@ -79,7 +81,8 @@ def cmd_batch(args) -> int:
             tag = f"policy={result.policy_signal.state}" if result.policy_signal.available else "policy=off"
             print(f"  {date}  base={result.base_mr:.2f} adj={result.policy_adj:+.2f} "
                   f"pos={result.final_position:.2f} tradable={result.verdict.tradable:.2f} "
-                  f"dir={result.verdict.direction:7} {tag}")
+                  f"dir={result.verdict.direction:7} H={result.verdict.expected_horizon:5} "
+                  f"priced={str(result.verdict.already_priced):5} {tag}")
 
     runner = BaselineBatchRunner(cfg, mode="modulation")
     summary = runner.run(

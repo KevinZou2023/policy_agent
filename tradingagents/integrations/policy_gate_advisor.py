@@ -202,7 +202,36 @@ class PolicyGateAdvisor:
         state = state_machine.compute_state(industry, store, report, decision_date)
         since = decision_date - timedelta(days=90)
         events = store.find_events(industry=industry, since=since, until=decision_date)
-        events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
+        _rank = os.getenv("POLICY_BRIEF_RANK", "recency")
+
+        def _decay_score(e):
+            age_days = max(0.0, (decision_date - e.pub_date).total_seconds() / 86400.0)
+            return e.strength * (0.5 ** (age_days / 10.0))
+
+        if _rank == "decay":
+            # 遗忘门试点 v1: 强度 × 10日半衰期。已证伪——老强事件常驻会把新事件
+            # 挤出 5 个槽位(开火数下降), 保留仅作论文消融复现。
+            events = sorted(events, key=_decay_score, reverse=True)[:5]
+            events = sorted(events, key=lambda e: e.pub_date, reverse=True)
+        elif _rank == "twotier":
+            # 遗忘门试点 v2: 双层便签 3+2。3 槽保证给最新事件(新消息必可见),
+            # 2 槽给其余里衰减分最高的强事件(重要旧闻不被忘)。
+            recent = sorted(events, key=lambda e: e.pub_date, reverse=True)
+            head = recent[:3]
+            strong = sorted(recent[3:], key=_decay_score, reverse=True)[:2]
+            events = sorted(head + strong, key=lambda e: e.pub_date, reverse=True)
+        elif _rank == "full":
+            # 遗忘门试点 v3: 不筛, 90天窗口全量给判官, 由它自己挑重点。
+            # 三年结果: 输旧便签(-0.36pp/年) → "人工筛选让判官错过信号"假设排除。
+            events = sorted(events, key=lambda e: e.pub_date, reverse=True)
+        elif _rank == "fresh14":
+            # 遗忘门试点 v4(保质期): 只给14天内的事件, 最新5条, 宁缺毋滥。
+            # 靶子: 安静行业里旧便签的槽位被月级旧闻占据(2023/2025房地产 64-66%)。
+            cutoff = decision_date - timedelta(days=14)
+            events = [e for e in events if e.pub_date >= cutoff]
+            events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
+        else:
+            events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
         return _format_brief(industry, state, events)
 
 

@@ -41,6 +41,11 @@ def judge_policy_tradability(
         "- 显式纠错：刺激窗口里的例行风控/规范规则不是主信号，不能因为同处政策窗口就判成强利多/利空。\n"
         "- 区分急性事件与慢性支持：慢性支持可以解释背景，但除非出现新量级/新时点/新约束，否则 tradable 应低。\n"
         "- 如果政策方向不清、行业映射太泛、或只是背景噪声，direction 必须是 neutral，tradable 和 conviction 都应低。\n"
+        "- expected_horizon 只能凭文本线索给 short/mid/long 档位，不要编具体天数：有生效日期、执行细则、"
+        "强约束、全国/行业覆盖、多月政策周期延续的影响更偏 long；突发但短窗口的单条消息更偏 short。\n"
+        "- already_priced 只判断文本新颖度/冗余度：请把当前关键政策和简报中的同行业近期旧条目对比，"
+        "若只是重复、重申、例行跟进且没有新增量级/时点/规则/执行细节，则为 True；有新增量则为 False。\n"
+        "- already_priced 不是价格判断；你看不到行情和新闻，不能因为猜测市场可能已消化而设 True。\n"
         "- 你只能使用给定的政策简报和 regime 数字；不要引入新闻、行情叙事或外部常识。\n"
         + config.language_instruction()
     )
@@ -48,7 +53,7 @@ def judge_policy_tradability(
         f"标的：{ticker}    决策日：{trade_date}\n\n"
         f"## Regime 特征（PIT-safe，仅用于识别当前交易环境，不提供新闻）\n{render_features(features)}\n\n"
         f"## 政策简报（evaluate_policy.brief_text，PIT-safe）\n{policy_signal.brief_text}\n\n"
-        "请输出这条政策是否值得交易、方向、置信度和简短理由。"
+        "请输出这条政策是否值得交易、方向、置信度、expected_horizon、already_priced 和简短理由。"
     )
     messages = [
         {"role": "system", "content": system_message},
@@ -90,5 +95,7 @@ def _neutral(reason: str) -> PolicyTradeVerdict:
         tradable=0.0,
         direction="neutral",
         conviction=0.0,
+        expected_horizon="mid",
+        already_priced=False,
         rationale=reason,
     )

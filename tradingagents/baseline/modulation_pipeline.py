@@ -93,6 +93,8 @@ class ModulationResult:
             "policy_tradable": self.verdict.tradable,
             "policy_direction": self.verdict.direction,
             "policy_conviction": self.verdict.conviction,
+            "policy_expected_horizon": self.verdict.expected_horizon,
+            "policy_already_priced": self.verdict.already_priced,
             "policy_rationale": self.verdict.rationale,
             "candidate_positions": cand,
             # --- regime features (attribution) ---
@@ -147,6 +149,8 @@ class ModulationAgent:
             tradable=0.0,
             direction="neutral",
             conviction=0.0,
+            expected_horizon="mid",
+            already_priced=False,
             rationale="无政策臂；固定 MEAN_REVERT，不进行政策调制。",
         )
 

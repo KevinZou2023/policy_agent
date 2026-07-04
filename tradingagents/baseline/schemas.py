@@ -298,6 +298,22 @@ class PolicyTradeVerdict(BaseModel):
         le=1.0,
         description="对 direction 与 tradable 判断的置信度，0~1。证据越具体、越贴近当前日期和行业，置信度越高。",
     )
+    expected_horizon: Literal["short", "mid", "long"] = Field(
+        default="mid",
+        description=(
+            "只凭政策文本判断这类可交易影响通常持续多久的档位，不要编具体天数："
+            "short=单日/数日急性脉冲或短窗口执行；mid=有明确措施但兑现窗口约一周；"
+            "long=有生效日期、执行细则、约束力强、全国/行业覆盖或多月政策周期延续。"
+        ),
+    )
+    already_priced: bool = Field(
+        default=False,
+        description=(
+            "文本新颖度/冗余判断：True=相对政策简报里的同行业近期旧条目，这次只是重复、重申、例行跟进，"
+            "缺少新增量；False=有新的量级、时点、规则、执行细节、覆盖对象或监管约束。"
+            "这不是价格判断，不能因为行情可能已涨而设 True。"
+        ),
+    )
     rationale: str = Field(
         description="2~4 句中文，说明为什么这条政策可交易/不可交易，并点明急性事件、慢性支持或例行噪声的区分。",
     )
