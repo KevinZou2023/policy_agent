@@ -51,6 +51,8 @@ class Episode:
     tradable: float
     conviction: float
     state: str
+    expected_horizon: str | None
+    already_priced: bool | None
     industry: str
     period: str | None
     raw_returns: dict[int, float]
@@ -134,6 +136,16 @@ def is_fire(row: dict) -> bool:
     return abs(float(row.get("policy_adj") or 0.0)) > 1e-9
 
 
+def parse_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return bool(value)
+
+
 def episode_rows(rows: list[dict]) -> list[dict]:
     out = []
     prev_fire = False
@@ -198,6 +210,8 @@ def build_episodes(run_id: str) -> tuple[list[Episode], dict]:
             tradable=float(row.get("policy_tradable") or 0.0),
             conviction=float(row.get("policy_conviction") or 0.0),
             state=str(row.get("policy_state") or ""),
+            expected_horizon=str(row.get("policy_expected_horizon") or "") or None,
+            already_priced=parse_bool(row.get("policy_already_priced")) if "policy_already_priced" in row else None,
             industry=industry,
             period=period,
             raw_returns=raw_returns,
@@ -249,12 +263,17 @@ def bucket_specs():
         ("conviction_hi>=0.6_vs_low", lambda e: e.conviction >= 0.6, lambda e: e.conviction < 0.6),
         ("state_nonreversed_vs_reversed", lambda e: e.state != "reversed", lambda e: e.state == "reversed"),
         ("period_short_vs_midlong", lambda e: e.period == "short", lambda e: e.period in {"mid", "long"}),
+        ("expected_long_vs_short", lambda e: e.expected_horizon == "long", lambda e: e.expected_horizon == "short"),
+        ("expected_long_vs_mid", lambda e: e.expected_horizon == "long", lambda e: e.expected_horizon == "mid"),
+        ("fresh_vs_already_priced", lambda e: e.already_priced is False, lambda e: e.already_priced is True),
     ]
 
 
 def print_run_summary(label: str, episodes: list[Episode]) -> None:
     print(f"\n=== {label} episodes={len(episodes)} directions={dict(Counter(e.direction for e in episodes))} ===")
     print(f"states={dict(Counter(e.state or 'NA' for e in episodes))}")
+    print(f"expected_horizon={dict(Counter(e.expected_horizon or 'NA' for e in episodes))}")
+    print(f"already_priced={dict(Counter('NA' if e.already_priced is None else str(e.already_priced) for e in episodes))}")
     print(f"periods={dict(Counter(e.period or 'NA' for e in episodes))}")
     for name, high_fn, low_fn in bucket_specs():
         summary = summarize_bucket(episodes, name, high_fn, low_fn)

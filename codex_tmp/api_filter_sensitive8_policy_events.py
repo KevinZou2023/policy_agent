@@ -29,7 +29,7 @@ SENSITIVE8 = {
     "计算机",
 }
 
-SOURCE_FILES = [
+DEFAULT_SOURCE_FILES = [
     ("2023", Path(r"E:\policy_gate\exports_full\policy_events_3y.jsonl")),
     ("2024", Path(r"E:\policy_gate\exports_augmented_2024\policy_events_v3_sw.jsonl")),
     ("2025", Path(r"E:\policy_gate\exports_recrawl_2025_20260627\policy_events_v2_sw_strict.jsonl")),
@@ -104,9 +104,24 @@ def _event_key(year: str, source_name: str, line_no: int, ev: dict[str, Any]) ->
     return hashlib.sha1(base.encode("utf-8")).hexdigest()[:16]
 
 
-def load_events() -> list[dict[str, Any]]:
+def build_source_files(args: argparse.Namespace) -> list[tuple[str, Path]]:
+    overrides = {
+        "2023": getattr(args, "source_2023", None),
+        "2024": getattr(args, "source_2024", None),
+        "2025": getattr(args, "source_2025", None),
+    }
+    return [(year, Path(overrides.get(year) or path)) for year, path in DEFAULT_SOURCE_FILES]
+
+
+def add_source_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--source-2023", default=argparse.SUPPRESS, help="override 2023 policy_events JSONL")
+    parser.add_argument("--source-2024", default=argparse.SUPPRESS, help="override 2024 policy_events JSONL")
+    parser.add_argument("--source-2025", default=argparse.SUPPRESS, help="override 2025 policy_events JSONL")
+
+
+def load_events(source_files: list[tuple[str, Path]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for year, path in SOURCE_FILES:
+    for year, path in source_files:
         if not path.exists():
             raise FileNotFoundError(path)
         with path.open("r", encoding="utf-8") as f:
@@ -197,7 +212,7 @@ def run_api(args: argparse.Namespace) -> None:
     raw_dir = out_dir / "raw_responses"
     raw_dir.mkdir(exist_ok=True)
 
-    events = load_events()
+    events = load_events(build_source_files(args))
     batches = make_batches(events, args.batch_size)
     existing = load_existing(decisions_path)
     pending = []
@@ -254,7 +269,7 @@ def run_api(args: argparse.Namespace) -> None:
 def apply_decisions(args: argparse.Namespace) -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    events = load_events()
+    events = load_events(build_source_files(args))
     decisions = load_existing(out_dir / "sensitive8_api_filter_decisions.jsonl")
     target_keys = {ev["_filter_key"] for ev in events if ev.get("industry") in SENSITIVE8}
     missing = sorted(target_keys - set(decisions))
@@ -331,9 +346,11 @@ def apply_decisions(args: argparse.Namespace) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", default=r"E:\policy_agent\codex_tmp\sensitive8_api_filter")
+    add_source_args(parser)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_run = sub.add_parser("run-api")
+    add_source_args(p_run)
     p_run.add_argument("--batch-size", type=int, default=8)
     p_run.add_argument("--workers", type=int, default=12)
     p_run.add_argument("--max-tokens", type=int, default=4096)
@@ -343,6 +360,7 @@ def main() -> int:
     p_run.set_defaults(func=run_api)
 
     p_apply = sub.add_parser("apply")
+    add_source_args(p_apply)
     p_apply.set_defaults(func=apply_decisions)
 
     args = parser.parse_args()

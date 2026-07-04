@@ -61,6 +61,9 @@ class RunMeta:
 class GateConfig:
     tradable_threshold: float = 0.0
     exclude_states: tuple[str, ...] = ()
+    adaptive_horizon: bool = False
+    use_already_priced: bool = False
+    horizon_map: dict[str, int] | None = None
     label: str = "tau0"
 
 
@@ -97,6 +100,52 @@ def parse_floats(raw: str) -> list[float]:
 
 def parse_states(raw: str) -> tuple[str, ...]:
     return tuple(piece.strip() for piece in raw.split(",") if piece.strip())
+
+
+def parse_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "y"}
+    return bool(value)
+
+
+def parse_horizon_map(raw: str) -> dict[str, int]:
+    out = {"short": 3, "mid": 5, "long": 10}
+    if not raw:
+        return out
+    for piece in raw.split(","):
+        piece = piece.strip()
+        if not piece:
+            continue
+        key, value = piece.split("=", 1)
+        key = key.strip()
+        if key not in {"short", "mid", "long"}:
+            raise ValueError(f"Unknown horizon key {key!r}; expected short/mid/long.")
+        parsed = int(value)
+        if parsed <= 0:
+            raise ValueError("Horizon map values must be positive integers.")
+        out[key] = parsed
+    return out
+
+
+def gate_label(
+    *,
+    tau: float,
+    exclude_states: tuple[str, ...],
+    adaptive_horizon: bool,
+    use_already_priced: bool,
+) -> str:
+    parts = [f"tau{tau:g}"]
+    if exclude_states:
+        parts.append(f"nostate:{'+'.join(exclude_states)}")
+    if adaptive_horizon:
+        parts.append("adaptiveH")
+    if use_already_priced:
+        parts.append("noPricedRefresh")
+    return "_".join(parts)
 
 
 def parse_slug_year(run_id: str, fallback_date: str) -> tuple[str, int]:
@@ -195,10 +244,19 @@ def latch_overlay_weights(
         adj = 0.0 if force_zero_policy else float(row.get("policy_adj") or 0.0)
         tradable = float(row.get("policy_tradable") or 0.0)
         state = str(row.get("policy_state") or "")
-        passes_gate = tradable >= gate.tradable_threshold and state not in set(gate.exclude_states)
+        already_priced = parse_bool(row.get("policy_already_priced"))
+        passes_gate = (
+            tradable >= gate.tradable_threshold
+            and state not in set(gate.exclude_states)
+            and not (gate.use_already_priced and already_priced)
+        )
         if abs(adj) > 1e-9 and passes_gate:
             overlay = adj
-            remaining = horizon
+            if gate.adaptive_horizon:
+                expected = str(row.get("policy_expected_horizon") or "").lower()
+                remaining = (gate.horizon_map or {}).get(expected, horizon)
+            else:
+                remaining = horizon
         elif remaining > 0:
             remaining -= 1
         else:
@@ -217,10 +275,19 @@ def policy_sleeve_weights(rows: Iterable[dict], horizon: int, *, gate: GateConfi
         adj = float(row.get("policy_adj") or 0.0)
         tradable = float(row.get("policy_tradable") or 0.0)
         state = str(row.get("policy_state") or "")
-        passes_gate = tradable >= gate.tradable_threshold and state not in set(gate.exclude_states)
+        already_priced = parse_bool(row.get("policy_already_priced"))
+        passes_gate = (
+            tradable >= gate.tradable_threshold
+            and state not in set(gate.exclude_states)
+            and not (gate.use_already_priced and already_priced)
+        )
         if abs(adj) > 1e-9 and passes_gate:
             sleeve = max(0.0, adj)
-            remaining = horizon
+            if gate.adaptive_horizon:
+                expected = str(row.get("policy_expected_horizon") or "").lower()
+                remaining = (gate.horizon_map or {}).get(expected, horizon)
+            else:
+                remaining = horizon
         elif remaining > 0:
             remaining -= 1
         else:
@@ -290,6 +357,7 @@ def evaluate_run(rows: list[dict], meta: RunMeta, horizon: int, gate: GateConfig
             if abs(float(row.get("policy_adj") or 0.0)) > 1e-9
             and float(row.get("policy_tradable") or 0.0) >= gate.tradable_threshold
             and str(row.get("policy_state") or "") not in set(gate.exclude_states)
+            and not (gate.use_already_priced and parse_bool(row.get("policy_already_priced")))
         ),
     }
 
@@ -437,6 +505,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tradable-threshold", type=float, default=0.0, help="minimum policy_tradable required to refresh latch/sleeve")
     parser.add_argument("--scan-tradable-thresholds", default=None, help="comma-separated thresholds to scan, e.g. 0,0.3,0.5,0.7")
     parser.add_argument("--exclude-states", default="", help="comma-separated policy_state values that cannot refresh latch/sleeve")
+    parser.add_argument("--adaptive-horizon", action="store_true", help="use row.policy_expected_horizon to choose H from --horizon-map")
+    parser.add_argument("--use-already-priced", action="store_true", help="policy_already_priced=True rows do not refresh latch/sleeve")
+    parser.add_argument("--horizon-map", default="short=3,mid=5,long=10", help="mapping for --adaptive-horizon, default short=3,mid=5,long=10")
+    parser.add_argument("--scan-step2-variants", action="store_true", help="scan current, adaptiveH only, already_priced only, and both")
     parser.add_argument("--no-detail", action="store_true", help="skip per-run 5-arm tables and print summaries only")
     parser.add_argument("--list-runs", action="store_true", help="list source=policy_modulation runs and exit")
     return parser
@@ -455,23 +527,36 @@ def main(argv: list[str] | None = None) -> int:
 
     horizons = parse_horizons(args.horizons)
     exclude_states = parse_states(args.exclude_states)
+    horizon_map = parse_horizon_map(args.horizon_map)
     if args.scan_tradable_thresholds:
-        gates = [
-            GateConfig(
+        taus = parse_floats(args.scan_tradable_thresholds)
+    else:
+        taus = [args.tradable_threshold]
+    gates = []
+    for tau in taus:
+        if args.scan_step2_variants:
+            variants = (
+                (False, False),
+                (True, False),
+                (False, True),
+                (True, True),
+            )
+        else:
+            variants = ((args.adaptive_horizon, args.use_already_priced),)
+        for adaptive_horizon, use_already_priced in variants:
+            gates.append(GateConfig(
                 tradable_threshold=tau,
                 exclude_states=exclude_states,
-                label=f"tau{tau:g}" + (f"_nostate:{'+'.join(exclude_states)}" if exclude_states else ""),
-            )
-            for tau in parse_floats(args.scan_tradable_thresholds)
-        ]
-    else:
-        gates = [
-            GateConfig(
-                tradable_threshold=args.tradable_threshold,
-                exclude_states=exclude_states,
-                label=f"tau{args.tradable_threshold:g}" + (f"_nostate:{'+'.join(exclude_states)}" if exclude_states else ""),
-            )
-        ]
+                adaptive_horizon=adaptive_horizon,
+                use_already_priced=use_already_priced,
+                horizon_map=horizon_map,
+                label=gate_label(
+                    tau=tau,
+                    exclude_states=exclude_states,
+                    adaptive_horizon=adaptive_horizon,
+                    use_already_priced=use_already_priced,
+                ),
+            ))
     all_results: list[dict] = []
     for gate in gates:
         for run_id in run_ids:

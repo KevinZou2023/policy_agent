@@ -8,19 +8,21 @@ Fixes two biases in the raw version:
      many routine notices.
 
 t=0 = first ETF trading day on/after the event pub_date. CAR path t-5..t+10, %.
-Uses policy_events_v3.jsonl (clean SW names). Zero LLM.
+Pass --events explicitly to choose the event file. Zero LLM.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections import defaultdict
+from pathlib import Path
 
 import tradingagents  # noqa: F401
 from tradingagents.baseline.strategy_lib import load_closes
 from tradingagents.integrations.policy_gate_advisor import _lookup_industry
 
-EVENTS = r"E:\policy_gate\exports_full\policy_events_v3.jsonl"
+DEFAULT_EVENTS = r"E:\policy_gate\exports_full\policy_events_v3.jsonl"
 BENCH = "510300.SH"
 PRE, POST = 5, 10
 BUCKETS = [("strong(≥0.8)", 0.8, 1.01), ("mid(0.6-0.8)", 0.6, 0.8)]
@@ -29,19 +31,23 @@ SECTORS = [
     ("煤炭", "515220.SH"), ("钢铁", "515210.SH"), ("有色", "512400.SH"),
     ("房地产", "512200.SH"), ("传媒", "512980.SH"), ("医药", "512010.SH"),
     ("半导体", "512480.SH"), ("白酒", "512690.SH"), ("计算机", "512720.SH"),
-    ("新能源车", "515030.SH"),
+    ("新能源车", "515030.SH"), ("汽车", "516110.SH"), ("证券", "512880.SH"),
+    ("农业", "516810.SH"), ("环保", "512580.SH"), ("机械", "159886.SZ"),
+    ("交通运输", "159666.SZ"), ("社会服务", "159766.SZ"),
 ]
 
 
-def load_events():
+def load_events(path: Path, year: int | None):
     by_ind = defaultdict(list)
-    with open(EVENTS, encoding="utf-8") as f:
+    with path.open(encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
                 continue
             e = json.loads(line)
             d = (e.get("pub_date") or "")[:10]
+            if year is not None and not d.startswith(str(year)):
+                continue
             ind = e.get("industry")
             dirn = e.get("direction")
             s = e.get("strength", 0) or 0
@@ -51,8 +57,16 @@ def load_events():
 
 
 def main() -> int:
-    by_ind = load_events()
-    bench = load_closes(BENCH, "2024-12-31", 420)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--events", default=DEFAULT_EVENTS)
+    parser.add_argument("--year", type=int, default=2024)
+    parser.add_argument("--lookback", type=int, default=460)
+    args = parser.parse_args()
+
+    events_path = Path(args.events)
+    by_ind = load_events(events_path, args.year)
+    end = f"{args.year}-12-31"
+    bench = load_closes(BENCH, end, args.lookback)
     bpx = {d: c for d, c in bench}
 
     # paths[bucket_name][direction] = list of CAR paths
@@ -65,7 +79,7 @@ def main() -> int:
             ind = None
         if not ind or ind not in by_ind:
             continue
-        closes = load_closes(tk, "2024-12-31", 420)
+        closes = load_closes(tk, end, args.lookback)
         dates = [d for d, _ in closes]
         epx = {d: c for d, c in closes}
 
@@ -93,8 +107,8 @@ def main() -> int:
                 paths[bucket][dirn].append(car)
 
     ks = list(range(-PRE, POST + 1))
-    print(f"\n=== 日频事件研究 · 超额收益CAR (vs {BENCH}, v3.jsonl) ===")
-    print("CAR = 板块ETF累计收益 − 沪深300累计收益, 对齐公告日 t=0\n")
+    print(f"\n=== Daily event study CAR (vs {BENCH}, events={events_path}, year={args.year}) ===")
+    print("CAR = sector ETF cumulative return - HS300 ETF cumulative return, aligned at announcement t=0\n")
     print("t".ljust(16) + "".join(f"{k:+5d}" for k in ks))
     for bname, _, _ in BUCKETS:
         for dirn in ("positive", "negative"):
@@ -107,10 +121,7 @@ def main() -> int:
             print(f"{tag:<16}" + "".join(f"{v:+5.1f}" for v in avg))
         print()
 
-    print("解读: 看 strong 档。")
-    print("  利好: t0→t+5 超额为正且明显 → 日频能吃大利好第一波(你的核心赌注成立)。")
-    print("        若 t0 前就涨完/t0 后不涨 → 只能埋伏或吃不到。")
-    print("  利空: t0→t+10 超额为负 → 避险/减仓有独立价值(扣掉大盘后仍跑输)。")
+    print("Read strong buckets first. Positive rows should rise after t=0; negative rows should fall after t=0.")
     return 0
 
 
