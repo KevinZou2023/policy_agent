@@ -1,0 +1,126 @@
+model:
+  # Override with --model_name_or_path or POLICY_LLM_MODEL_DIR when running.
+  name_or_path: "${POLICY_LLM_MODEL_DIR:-/mnt/d/models/Qwen2.5-7B-Instruct}"
+  hub_id: "Qwen/Qwen2.5-7B-Instruct"
+  local_dir: "${POLICY_LLM_MODEL_DIR:-/mnt/d/models/Qwen2.5-7B-Instruct}"
+
+data:
+  output_dir: "outputs/llm_admission"
+  horizon: 5
+  edge_threshold: 0.0
+  benchmark: "510300.SH"
+  bases: ["MR"]
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  output_dir: "runs/llm_admission_lora/qwen25_7b_h5"
+  max_seq_length: 1024
+  num_train_epochs: 3
+  learning_rate: 0.0002
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  logging_steps: 10
+  save_steps: 200
+  load_in_4bit: true
+  bf16: true
+
+inference:
+  temperature: 0.0
+  max_new_tokens: 192
+  batch_size: 8
+  load_in_4bit: true
+
+exposure_mapping:
+  alpha: 0.5
+  risk_off_mode: "cash"
+  reduce_fraction: 0.5
+
+distillation:
+  sample_mode: "active"
+  teacher:
+    h: 10
+    lambda: 0.92
+    market_gate: "rev7"
+    short_gate: "cash_H"
+    use_digestion: true
+    use_state: true
+    cap: 0.60
+  smoke_training:
+    epochs: 1
+    lora_r: 8
+    lora_alpha: 16
+    target_modules: ["q_proj", "v_proj"]
+    completion_only_loss: true
+    label_multipliers:
+      reject: 2
+      risk_off: 4
+  enhanced_gate_trace_training:
+    train_window: ["2023-01-01", "2024-12-31"]
+    test_window: ["2025-01-01", "2025-12-31"]
+    auxiliary_gate_trace: true
+    epochs: 2
+    max_seq_length: 1152
+    eval_steps: 200
+    lora_r: 16
+    lora_alpha: 32
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    completion_only_loss: true
+    label_multipliers:
+      reject: 2
+      risk_off: 4
+  full_state_training:
+    train_window: ["2023-01-01", "2024-12-31"]
+    test_window: ["2025-01-01", "2025-12-31"]
+    supervise_state_transition: true
+    supervise_target_exposure: true
+    autonomous_oos_rollout: true
+    epochs: 2
+    max_seq_length: 1280
+    eval_steps: 200
+    lora_r: 16
+    lora_alpha: 32
+    target_modules: ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    completion_only_loss: true
+    label_multipliers:
+      reject: 2
+      risk_off: 4
+robustness:
+  seed: 2027
+  severity: "medium"
+  copies_per_row: 1
+  scenario_sampling: "one"
+  state_mode: "clean_teacher_forced"
+  train_scenarios:
+    - direction_conflict
+    - semantic_score_jitter
+    - digestion_flip
+    - horizon_alias
+    - semantic_field_missing
+  eval_scenarios:
+    - direction_conflict
+    - semantic_score_jitter
+    - digestion_flip
+    - horizon_alias
+    - semantic_field_missing
+    - rationale_dropout
+    - market_jitter
+    - combined
+  structured_baseline:
+    hidden_dim: 128
+    dropout: 0.10
+    batch_size: 256
+    epochs: 30
+    learning_rate: 0.001
+    target_loss_weight: 2.0
