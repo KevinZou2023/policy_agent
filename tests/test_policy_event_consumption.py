@@ -1,0 +1,168 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from tradingagents.baseline import policy_judge, policy_node
+from tradingagents.baseline.policy_gate_distillation import raw_policy_adjustment
+from tradingagents.baseline.schemas import (
+    PolicySignal,
+    PolicyTradeVerdict,
+    RegimeFeatures,
+)
+from tradingagents.integrations import policy_gate_advisor
+from tradingagents.integrations.policy_gate_advisor import (
+    PolicyBriefView,
+    _events_first_visible_between,
+    _format_brief,
+)
+
+
+UTC = timezone.utc
+
+
+def _event(event_id: str, published: str, *, source_doc_id: str = "doc-1", industry: str = "汽车"):
+    return SimpleNamespace(
+        event_id=event_id,
+        source_doc_id=source_doc_id,
+        pub_date=datetime.fromisoformat(published).replace(tzinfo=UTC),
+        industry=industry,
+        period="mid",
+        direction="positive",
+        strength=0.8,
+        theme="消费刺激",
+        evidence=["新增补贴金额和明确实施日期"],
+        ticker_relevance="high",
+        tradability_type="purchase_subsidy",
+        urgency="short",
+        is_routine=False,
+        is_repeat_policy=False,
+    )
+
+
+def test_consumption_window_is_strict_stable_and_order_independent():
+    previous = datetime(2025, 5, 9, tzinfo=UTC)
+    current = datetime(2025, 5, 12, tzinfo=UTC)
+    events = [
+        _event("future", "2025-05-12T01:00:00"),
+        _event("new-b", "2025-05-11T10:00:00"),
+        _event("old", "2025-05-09T00:00:00"),
+        _event("new-a", "2025-05-10T10:00:00"),
+    ]
+
+    selected = _events_first_visible_between(events, previous, current)
+
+    assert [event.event_id for event in selected] == ["new-a", "new-b"]
+
+
+def test_brief_separates_new_triggers_from_historical_context():
+    state = SimpleNamespace(
+        state="stable_positive",
+        confidence=0.8,
+        long_bias=0.6,
+        mid_bias=0.4,
+        short_bias=0.1,
+    )
+    new = _event("new", "2025-05-11T10:00:00")
+    old = _event("old", "2025-04-20T10:00:00")
+
+    brief = _format_brief("汽车", state, [old], trigger_events=[new])
+
+    assert "今日未消费的新行业事件" in brief
+    assert "历史政策背景" in brief
+    assert brief.index("新增补贴金额") < brief.index("历史政策背景")
+
+
+def test_judge_short_circuits_when_only_historical_context_exists(monkeypatch):
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("LLM must not run without a new event")
+
+    monkeypatch.setattr(policy_judge, "_invoke_structured", fail_if_called)
+    signal = PolicySignal(
+        available=True,
+        industry="汽车",
+        brief_text="历史政策背景",
+        new_event_ids=[],
+    )
+    config = SimpleNamespace(language_instruction=lambda: "")
+
+    verdict = policy_judge.judge_policy_tradability(
+        object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
+    )
+
+    assert verdict.direction == "neutral"
+    assert verdict.tradable == 0.0
+    assert "消费门" in verdict.rationale
+
+
+def test_judge_runs_once_for_aggregated_new_events(monkeypatch):
+    expected = PolicyTradeVerdict(
+        tradable=0.8,
+        direction="long",
+        conviction=0.7,
+        expected_horizon="mid",
+        already_priced=False,
+        rationale="存在新增量。",
+    )
+    calls = []
+
+    def fake_invoke(_llm, messages):
+        calls.append(messages)
+        return expected
+
+    monkeypatch.setattr(policy_judge, "_invoke_structured", fake_invoke)
+    signal = PolicySignal(
+        available=True,
+        industry="汽车",
+        brief_text="两条今日新事件",
+        new_event_ids=["event-a", "event-b"],
+    )
+    config = SimpleNamespace(language_instruction=lambda: "")
+
+    verdict = policy_judge.judge_policy_tradability(
+        object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
+    )
+
+    assert verdict == expected
+    assert len(calls) == 1
+
+
+def test_evaluate_policy_attaches_deterministic_trigger_ids(monkeypatch):
+    class FakeAdvisor:
+        def brief_with_triggers(self, _ticker, decision_dt, previous_dt):
+            assert decision_dt == datetime(2025, 5, 12, tzinfo=UTC)
+            assert previous_dt == datetime(2025, 5, 9, tzinfo=UTC)
+            return PolicyBriefView(
+                text="trigger plus context",
+                industry="汽车",
+                new_event_ids=("event-a",),
+                new_source_doc_ids=("doc-a",),
+            )
+
+    monkeypatch.setattr(policy_node, "_get_advisor", lambda _path: FakeAdvisor())
+    monkeypatch.setattr(policy_node, "_previous_trading_day", lambda _day: "2025-05-09")
+    monkeypatch.setattr(policy_gate_advisor, "_lookup_industry", lambda _ticker: "汽车")
+    monkeypatch.setattr(policy_node, "_attach_state", lambda *_args: None)
+    monkeypatch.setattr(policy_node, "_attach_verdict", lambda *_args: None)
+    config = SimpleNamespace(use_policy=True, policy_events_path="events.jsonl")
+
+    signal = policy_node.evaluate_policy("516110.SH", "2025-05-12", config)
+
+    assert signal.has_new_events
+    assert signal.new_event_ids == ["event-a"]
+    assert signal.new_source_doc_ids == ["doc-a"]
+    assert signal.previous_decision_date == "2025-05-09"
+
+
+def test_teacher_cannot_reuse_stored_adjustment_without_new_event():
+    consumed = {
+        "policy_consumption_gate_enabled": True,
+        "policy_new_event_ids": [],
+        "policy_adj": 0.25,
+    }
+    fresh = {
+        "policy_consumption_gate_enabled": True,
+        "policy_new_event_ids": ["event-a"],
+        "policy_adj": 0.25,
+    }
+
+    assert raw_policy_adjustment(consumed) == 0.0
+    assert raw_policy_adjustment(fresh) == 0.25

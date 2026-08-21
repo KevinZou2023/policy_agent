@@ -341,5 +341,16 @@ class PolicySignal(BaseModel):
     # match the validated Plan-B injection).
     confidence_multiplier: Optional[float] = None
     gate_reason: Optional[str] = None
+    # Deterministic event-consumption gate. Historical events can remain in the
+    # brief as context, but only IDs first visible since the previous trading
+    # decision may justify a new adjustment.
+    consumption_gate_enabled: bool = True
+    previous_decision_date: Optional[str] = None
+    new_event_ids: list[str] = Field(default_factory=list)
+    new_source_doc_ids: list[str] = Field(default_factory=list)
     # Human-readable brief that actually goes into the trader's prompt.
     brief_text: Optional[str] = None
+
+    @property
+    def has_new_events(self) -> bool:
+        return bool(self.new_event_ids)

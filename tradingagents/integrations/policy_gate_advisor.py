@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
@@ -49,6 +50,36 @@ from tradingagents.integrations.industry_mapping import (
 _ETF_CODE_RE = re.compile(r"^(5\d{5}|1[56]\d{4})$")
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PolicyBriefView:
+    """PIT policy context plus events first visible on this decision date.
+
+    ``new_event_ids`` is deterministic from publication timestamps and the
+    previous trading-day cutoff. It does not depend on call order, so batch
+    runs remain reproducible when dates execute concurrently or resume later.
+    """
+
+    text: str
+    industry: str
+    new_event_ids: tuple[str, ...] = ()
+    new_source_doc_ids: tuple[str, ...] = ()
+
+
+def _events_first_visible_between(events, previous_decision_date, decision_date):
+    """Return events in ``(previous_decision_date, decision_date]`` once."""
+
+    if previous_decision_date is None:
+        return []
+    return sorted(
+        (
+            event
+            for event in events
+            if previous_decision_date < event.pub_date <= decision_date
+        ),
+        key=lambda event: (event.pub_date, event.event_id),
+    )
 
 
 def _policy_gate_available() -> bool:
@@ -183,8 +214,29 @@ class PolicyGateAdvisor:
         state = state_machine.compute_state(industry, store, report, decision_date)
         return trade_gate.judge(state, action)
 
-    def brief(self, ticker: str, decision_date: datetime) -> Optional[str]:
+    def brief(
+        self,
+        ticker: str,
+        decision_date: datetime,
+        previous_decision_date: datetime | None = None,
+    ) -> Optional[str]:
         """Return a PIT-safe policy-state brief for trader/calibrator prompts."""
+
+        view = self.brief_with_triggers(ticker, decision_date, previous_decision_date)
+        return view.text if view is not None else None
+
+    def brief_with_triggers(
+        self,
+        ticker: str,
+        decision_date: datetime,
+        previous_decision_date: datetime | None,
+    ) -> Optional[PolicyBriefView]:
+        """Separate newly visible trigger events from historical context.
+
+        Old events remain available to explain the policy environment, but
+        only events first visible since the previous trading decision may
+        justify a fresh adjustment.
+        """
         from datetime import timedelta
         from policy_gate import conflict, state_machine
         from policy_gate.pipeline import tick_industry
@@ -202,6 +254,11 @@ class PolicyGateAdvisor:
         state = state_machine.compute_state(industry, store, report, decision_date)
         since = decision_date - timedelta(days=90)
         events = store.find_events(industry=industry, since=since, until=decision_date)
+        trigger_events = _events_first_visible_between(
+            events,
+            previous_decision_date,
+            decision_date,
+        )
         _rank = os.getenv("POLICY_BRIEF_RANK", "recency")
 
         def _decay_score(e):
@@ -232,7 +289,21 @@ class PolicyGateAdvisor:
             events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
         else:
             events = sorted(events, key=lambda e: e.pub_date, reverse=True)[:5]
-        return _format_brief(industry, state, events)
+        trigger_ids = {event.event_id for event in trigger_events}
+        context_events = [event for event in events if event.event_id not in trigger_ids]
+        return PolicyBriefView(
+            text=_format_brief(
+                industry,
+                state,
+                context_events,
+                trigger_events=trigger_events,
+            ),
+            industry=industry,
+            new_event_ids=tuple(event.event_id for event in trigger_events),
+            new_source_doc_ids=tuple(
+                dict.fromkeys(event.source_doc_id for event in trigger_events)
+            ),
+        )
 
 
 _advisor_singleton: Optional[PolicyGateAdvisor] = None
@@ -289,40 +360,52 @@ _DIR_CN = {"positive": "利好", "negative": "利空", "neutral": "中性"}
 _PERIOD_CN = {"long": "长期", "mid": "中期", "short": "短期"}
 
 
-def _format_brief(industry: str, state, events) -> str:
+def _format_brief(industry: str, state, events, *, trigger_events=()) -> str:
     lines = [
         f"【政策面 · {industry}】(point-in-time，仅含已发布政策事件)",
         f"政策状态: {_STATE_CN.get(state.state, state.state)}  (置信度 {state.confidence:.2f})",
         f"方向偏好: 长期 {state.long_bias:+.2f} / 中期 {state.mid_bias:+.2f} / 短期 {state.short_bias:+.2f}  (-1看空 ~ +1看多)",
     ]
+    if trigger_events:
+        lines.append("今日未消费的新行业事件（仅本节允许触发新的交易调整）:")
+        lines.extend(_format_event_lines(trigger_events))
+    else:
+        lines.append("今日未消费的新行业事件: 无")
     if events:
-        lines.append("近期关键政策:")
-        for ev in events:
-            d = ev.pub_date.strftime("%Y-%m-%d")
-            per = _PERIOD_CN.get(ev.period, ev.period)
-            dr = _DIR_CN.get(ev.direction, ev.direction)
-            evid = (ev.evidence[0] if getattr(ev, "evidence", None) else "")[:70]
-            quality = []
-            rel = getattr(ev, "ticker_relevance", None)
-            typ = getattr(ev, "tradability_type", None)
-            urg = getattr(ev, "urgency", None)
-            if rel and rel != "unknown":
-                quality.append(f"相关性={rel}")
-            if typ and typ != "unknown":
-                quality.append(f"类型={typ}")
-            if urg and urg != "unknown":
-                quality.append(f"急性={urg}")
-            if getattr(ev, "is_routine", False):
-                quality.append("例行")
-            if getattr(ev, "is_repeat_policy", False):
-                quality.append("重复")
-            q = ("; " + "/".join(quality)) if quality else ""
-            lines.append(f"  - {d} [{per}/{dr}/强度{ev.strength:.1f}{q}] {ev.theme}: {evid}")
+        lines.append("历史政策背景（仅供理解，不得刷新交易状态）:")
+        lines.extend(_format_event_lines(events))
     lines.append(
         "说明: 本标的为行业板块 ETF，覆盖该板块成分股，行业政策对其有直接传导。"
-        "请将上述政策面与技术面、新闻面并列作为决策依据，同时仍需结合价格趋势确认时点。"
+        "只有“今日未消费的新行业事件”可以触发新的交易调整；历史政策只能解释已有状态。"
+        "请将政策面与技术面、新闻面并列，并结合价格趋势确认时点。"
     )
     return "\n".join(lines)
+
+
+def _format_event_lines(events) -> list[str]:
+    lines: list[str] = []
+    for ev in events:
+        d = ev.pub_date.strftime("%Y-%m-%d")
+        per = _PERIOD_CN.get(ev.period, ev.period)
+        dr = _DIR_CN.get(ev.direction, ev.direction)
+        evid = (ev.evidence[0] if getattr(ev, "evidence", None) else "")[:70]
+        quality = []
+        rel = getattr(ev, "ticker_relevance", None)
+        typ = getattr(ev, "tradability_type", None)
+        urg = getattr(ev, "urgency", None)
+        if rel and rel != "unknown":
+            quality.append(f"相关性={rel}")
+        if typ and typ != "unknown":
+            quality.append(f"类型={typ}")
+        if urg and urg != "unknown":
+            quality.append(f"急性={urg}")
+        if getattr(ev, "is_routine", False):
+            quality.append("例行")
+        if getattr(ev, "is_repeat_policy", False):
+            quality.append("重复")
+        q = ("; " + "/".join(quality)) if quality else ""
+        lines.append(f"  - {d} [{per}/{dr}/强度{ev.strength:.1f}{q}] {ev.theme}: {evid}")
+    return lines
 
 
 def apply_to_final_signal(

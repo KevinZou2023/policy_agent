@@ -101,6 +101,10 @@ def _same_sign(a: float, b: float) -> bool:
 
 
 def raw_policy_adjustment(record: dict[str, Any]) -> float:
+    if record.get("policy_consumption_gate_enabled") is True and not record.get(
+        "policy_new_event_ids"
+    ):
+        return 0.0
     stored = _number(record.get("policy_adj"))
     if stored is not None:
         return stored

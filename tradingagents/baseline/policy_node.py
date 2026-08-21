@@ -28,7 +28,8 @@ the trader simply runs on market + news (== the ``use_policy=False`` arm).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Optional
@@ -43,6 +44,19 @@ logger = logging.getLogger(__name__)
 _advisor_cache: dict[str, object] = {}
 _advisor_lock = Lock()
 _warned_unavailable = False
+
+
+@lru_cache(maxsize=4096)
+def _previous_trading_day(trade_date: str) -> str | None:
+    """Return the prior SSE trading day without relying on batch call order."""
+
+    from tradingagents.backtest.trade_calendar import trading_days
+
+    current = datetime.strptime(trade_date, "%Y-%m-%d")
+    start = (current - timedelta(days=45)).strftime("%Y-%m-%d")
+    days = trading_days(start, trade_date, exchange="SSE")
+    previous = [day for day in days if day < trade_date]
+    return previous[-1] if previous else None
 
 
 def _get_advisor(events_path: Optional[str]):
@@ -104,16 +118,31 @@ def evaluate_policy(ticker: str, trade_date: str, config) -> PolicySignal:
     if not industry:
         return PolicySignal(available=False)
 
-    # The brief is the trader's actual input (objective, PIT-safe).
+    previous_day = _previous_trading_day(trade_date)
+    previous_dt = (
+        datetime.strptime(previous_day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        if previous_day
+        else None
+    )
+
+    # The brief keeps historical context, while the deterministic trigger view
+    # exposes only events first visible since the previous trading decision.
     try:
-        brief_text = advisor.brief(ticker, decision_dt)
+        brief_view = advisor.brief_with_triggers(ticker, decision_dt, previous_dt)
     except Exception as exc:  # noqa: BLE001
         logger.warning("baseline policy: brief failed for %s @ %s: %s", ticker, trade_date, exc)
-        brief_text = None
-    if not brief_text:
+        brief_view = None
+    if brief_view is None or not brief_view.text:
         return PolicySignal(available=False, industry=industry)
 
-    signal = PolicySignal(available=True, industry=industry, brief_text=brief_text)
+    signal = PolicySignal(
+        available=True,
+        industry=industry,
+        previous_decision_date=previous_day,
+        new_event_ids=list(brief_view.new_event_ids),
+        new_source_doc_ids=list(brief_view.new_source_doc_ids),
+        brief_text=brief_view.text,
+    )
 
     # Best-effort structured fields for attribution (NOT injected into prompt).
     _attach_state(signal, advisor, industry, decision_dt)

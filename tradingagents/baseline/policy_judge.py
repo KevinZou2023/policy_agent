@@ -31,11 +31,14 @@ def judge_policy_tradability(
     """Judge whether the policy brief deserves a bounded trade tilt."""
     if not policy_signal or not policy_signal.available or not policy_signal.brief_text:
         return _neutral("政策信号不可用；不调制 MEAN_REVERT 底仓。")
+    if policy_signal.consumption_gate_enabled and not policy_signal.has_new_events:
+        return _neutral("消费门：今日没有首次可见的新行业事件；历史政策仅作背景，不刷新交易调整。")
 
     system_message = (
         "你是一名 A 股政策可交易性判官。你的职责不是选策略、不是给仓位、也不是复述政策方向；"
         "你的唯一任务是判断下面这段 PIT-safe 政策简报对当前标的是否值得交易，并给出方向。\n\n"
         "核心判别：\n"
+        "- 只有简报中“今日未消费的新行业事件”可以触发本次交易；历史政策背景不得单独触发。\n"
         "- 高 tradable：政策具体、急性、可落到本行业/标的，有明确时间窗口、资金/订单/监管量级或突发冲击。\n"
         "- 低 tradable：空泛支持、常规会议表态、例行风控规则、长期慢性产业支持、或每期都类似的常数喊话。\n"
         "- 显式纠错：刺激窗口里的例行风控/规范规则不是主信号，不能因为同处政策窗口就判成强利多/利空。\n"
@@ -53,7 +56,8 @@ def judge_policy_tradability(
         f"标的：{ticker}    决策日：{trade_date}\n\n"
         f"## Regime 特征（PIT-safe，仅用于识别当前交易环境，不提供新闻）\n{render_features(features)}\n\n"
         f"## 政策简报（evaluate_policy.brief_text，PIT-safe）\n{policy_signal.brief_text}\n\n"
-        "请输出这条政策是否值得交易、方向、置信度、expected_horizon、already_priced 和简短理由。"
+        "请仅综合今日新事件，输出是否值得交易、方向、置信度、expected_horizon、"
+        "already_priced 和简短理由。"
     )
     messages = [
         {"role": "system", "content": system_message},

@@ -96,6 +96,11 @@ class ModulationResult:
             "policy_expected_horizon": self.verdict.expected_horizon,
             "policy_already_priced": self.verdict.already_priced,
             "policy_rationale": self.verdict.rationale,
+            "policy_consumption_gate_enabled": ps.consumption_gate_enabled,
+            "policy_consumption_gate_passed": ps.has_new_events,
+            "policy_previous_decision_date": ps.previous_decision_date,
+            "policy_new_event_ids": list(ps.new_event_ids),
+            "policy_new_source_doc_ids": list(ps.new_source_doc_ids),
             "candidate_positions": cand,
             # --- regime features (attribution) ---
             "regime_available": f.available,
