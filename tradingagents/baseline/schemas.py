@@ -321,6 +321,29 @@ class PolicyTradeVerdict(BaseModel):
             "换机构重发、重复表态、例行跟进、仅改写措辞时为 False。"
         ),
     )
+    update_type: Literal[
+        "new_policy",
+        "material_update",
+        "implementation_followup",
+        "reaffirmation",
+        "duplicate",
+    ] = Field(
+        default="new_policy",
+        description=(
+            "今日新事件相对历史背景的增量类型：全新政策、实质更新、执行跟进、"
+            "官方重申或纯重复。"
+        ),
+    )
+    materiality_score: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "信息增量权重，0~1。new_policy/material_update 通常 0.75~1；"
+            "implementation_followup 通常 0.4~0.75；reaffirmation 通常 0.1~0.4；"
+            "duplicate 为 0。该分数控制写入强度，不是价格预测。"
+        ),
+    )
     rationale: str = Field(
         description="2~4 句中文，说明为什么这条政策可交易/不可交易，并点明急性事件、慢性支持或例行噪声的区分。",
     )

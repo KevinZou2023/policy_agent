@@ -165,12 +165,27 @@ class EventDecayStep:
 def is_material_update(record: dict[str, Any]) -> bool:
     """Prefer the explicit material-update label, with legacy compatibility."""
 
+    score = record.get("policy_materiality_score", record.get("materiality_score"))
+    if score is not None:
+        try:
+            return float(score) > 0.0
+        except (TypeError, ValueError):
+            return False
     explicit = record.get("policy_material_update", record.get("material_update"))
     if explicit is not None:
         return bool(explicit)
     return not bool(
         record.get("policy_already_priced", record.get("repeated_or_digested", False))
     )
+
+
+def materiality_weight(record: dict[str, Any]) -> float:
+    """Continuous information-increment weight with legacy fallback."""
+
+    score = record.get("policy_materiality_score", record.get("materiality_score"))
+    if score is not None:
+        return clip01(score)
+    return 1.0 if is_material_update(record) else 0.0
 
 
 def _decay_factor(half_life: float) -> float:
@@ -321,7 +336,7 @@ def raw_policy_adjustment(record: dict[str, Any]) -> float:
     sign = 1.0 if direction == "long" else -1.0 if direction == "short" else 0.0
     tradability = clip01(record.get("policy_tradable", record.get("tradability")))
     conviction = clip01(record.get("policy_conviction", record.get("conviction")))
-    return 0.5 * sign * tradability * conviction
+    return 0.5 * sign * tradability * conviction * materiality_weight(record)
 
 
 def accepted_policy_adjustment(raw_adjustment: float, config: DistillGateConfig) -> float:

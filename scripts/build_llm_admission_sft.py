@@ -176,6 +176,10 @@ def build_record(
         "policy_expected_horizon": row.get("policy_expected_horizon"),
         "policy_already_priced": bool(row.get("policy_already_priced", False)),
         "policy_material_update": row.get("policy_material_update"),
+        "policy_update_type": row.get("policy_update_type"),
+        "policy_materiality_score": row.get("policy_materiality_score"),
+        "policy_model_materiality_score": row.get("policy_model_materiality_score"),
+        "policy_raw_adj": row.get("policy_raw_adj"),
         "policy_consumption_gate_enabled": bool(
             row.get("policy_consumption_gate_enabled", False)
         ),

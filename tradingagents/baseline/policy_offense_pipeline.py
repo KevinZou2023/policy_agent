@@ -17,7 +17,7 @@ from tradingagents.llm_clients import create_llm_client
 
 from .config import BaselineConfig
 from .modulation_pipeline import _action_from_position, _clip01
-from .policy_judge import judge_policy_tradability
+from .policy_judge import calibrated_materiality_score, judge_policy_tradability
 from .policy_node import evaluate_policy
 from .schemas import (
     BaselineDecision,
@@ -84,6 +84,9 @@ class PolicyOffenseResult:
             "policy_expected_horizon": self.verdict.expected_horizon,
             "policy_already_priced": self.verdict.already_priced,
             "policy_material_update": self.verdict.material_update,
+            "policy_update_type": self.verdict.update_type,
+            "policy_model_materiality_score": self.verdict.materiality_score,
+            "policy_materiality_score": calibrated_materiality_score(self.verdict),
             "policy_rationale": self.verdict.rationale,
             "policy_consumption_gate_enabled": ps.consumption_gate_enabled,
             "policy_consumption_gate_passed": ps.has_new_events,
@@ -147,12 +150,14 @@ class PolicyOffenseAgent:
         threshold = max(0.0, min(1.0, self.config.policy_offense_threshold))
         max_position = _clip01(self.config.policy_offense_max_position)
         offense_score = (
-            _clip01(verdict.tradable * verdict.conviction)
-            if verdict.material_update
-            else 0.0
+            _clip01(
+                verdict.tradable
+                * verdict.conviction
+                * calibrated_materiality_score(verdict)
+            )
         )
         eligible = (
-            verdict.material_update
+            calibrated_materiality_score(verdict) > 0.0
             and verdict.direction == "long"
             and verdict.tradable >= threshold
         )

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from tradingagents.baseline import policy_judge, policy_node
+from tradingagents.baseline.policy_judge import calibrated_materiality_score
 from tradingagents.baseline.policy_gate_distillation import raw_policy_adjustment
 from tradingagents.baseline.policy_gate_distillation import (
     EventDecayConfig,
@@ -137,6 +138,8 @@ def test_judge_normalizes_legacy_redundancy_flag_from_material_update(monkeypatc
         expected_horizon="mid",
         already_priced=False,
         material_update=False,
+        update_type="reaffirmation",
+        materiality_score=0.3,
         rationale="只是重复表态。",
     )
     monkeypatch.setattr(
@@ -157,7 +160,26 @@ def test_judge_normalizes_legacy_redundancy_flag_from_material_update(monkeypatc
     )
 
     assert not verdict.material_update
-    assert verdict.already_priced
+    assert not verdict.already_priced
+    assert verdict.materiality_score == 0.3
+
+
+def test_materiality_type_calibration_is_soft_and_auditable():
+    def verdict(update_type):
+        return PolicyTradeVerdict(
+            tradable=0.5,
+            direction="long",
+            conviction=0.5,
+            expected_horizon="mid",
+            update_type=update_type,
+            materiality_score=0.37,
+            rationale="test",
+        )
+
+    assert calibrated_materiality_score(verdict("new_policy")) == 1.0
+    assert calibrated_materiality_score(verdict("implementation_followup")) == 0.75
+    assert calibrated_materiality_score(verdict("reaffirmation")) == 0.5
+    assert calibrated_materiality_score(verdict("duplicate")) == 0.0
 
 
 def test_evaluate_policy_attaches_deterministic_trigger_ids(monkeypatch):
@@ -253,6 +275,19 @@ def test_material_update_false_blocks_event_memory_write():
     assert step.accepted_adjustment == 0.0
     assert step.state_after.atoms == ()
     assert step.target_exposure == step.base_exposure
+
+
+def test_reaffirmation_gets_soft_weight_instead_of_binary_rejection():
+    reaffirmation = _decay_record("2025-05-12", material=False)
+    reaffirmation.pop("policy_adj")
+    reaffirmation["policy_materiality_score"] = 0.3
+    full = {**reaffirmation, "policy_materiality_score": 1.0}
+
+    soft_step = trace_event_decay_policy_gate([reaffirmation])[0]
+    full_step = trace_event_decay_policy_gate([full])[0]
+
+    assert 0.0 < soft_step.accepted_adjustment < full_step.accepted_adjustment
+    assert soft_step.selected_overlay < full_step.selected_overlay
 
 
 def test_price_failure_softens_only_slow_memory():

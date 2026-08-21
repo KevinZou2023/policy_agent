@@ -16,7 +16,7 @@ from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.llm_clients import create_llm_client
 
 from .config import BaselineConfig
-from .policy_judge import judge_policy_tradability
+from .policy_judge import calibrated_materiality_score, judge_policy_tradability
 from .policy_node import evaluate_policy
 from .schemas import (
     BaselineAction,
@@ -57,6 +57,7 @@ class ModulationResult:
     policy_signal: PolicySignal
     verdict: PolicyTradeVerdict
     base_mr: float
+    policy_raw_adj: float
     policy_adj: float
     final_position: float
     decision: BaselineDecision
@@ -89,6 +90,7 @@ class ModulationResult:
             # --- fixed base + modulation attribution ---
             "chosen_strategy": StrategyChoice.MEAN_REVERT.value,
             "base_mr": self.base_mr,
+            "policy_raw_adj": self.policy_raw_adj,
             "policy_adj": self.policy_adj,
             "policy_tradable": self.verdict.tradable,
             "policy_direction": self.verdict.direction,
@@ -96,6 +98,9 @@ class ModulationResult:
             "policy_expected_horizon": self.verdict.expected_horizon,
             "policy_already_priced": self.verdict.already_priced,
             "policy_material_update": self.verdict.material_update,
+            "policy_update_type": self.verdict.update_type,
+            "policy_model_materiality_score": self.verdict.materiality_score,
+            "policy_materiality_score": calibrated_materiality_score(self.verdict),
             "policy_rationale": self.verdict.rationale,
             "policy_consumption_gate_enabled": ps.consumption_gate_enabled,
             "policy_consumption_gate_passed": ps.has_new_events,
@@ -164,11 +169,8 @@ class ModulationAgent:
         if tradable < max(0.0, self.config.policy_tradable_threshold):
             tradable = 0.0
         sign = {"long": 1.0, "short": -1.0, "neutral": 0.0}.get(verdict.direction, 0.0)
-        policy_adj = (
-            sign * tradable * verdict.conviction * self.config.policy_max_tilt
-            if verdict.material_update
-            else 0.0
-        )
+        policy_raw_adj = sign * tradable * verdict.conviction * self.config.policy_max_tilt
+        policy_adj = policy_raw_adj * calibrated_materiality_score(verdict)
         final_position = _clip01(base_mr + policy_adj)
         decision = BaselineDecision(
             action=_action_from_position(final_position),
@@ -195,6 +197,7 @@ class ModulationAgent:
             policy_signal=policy_signal,
             verdict=verdict,
             base_mr=base_mr,
+            policy_raw_adj=policy_raw_adj,
             policy_adj=policy_adj,
             final_position=final_position,
             decision=decision,

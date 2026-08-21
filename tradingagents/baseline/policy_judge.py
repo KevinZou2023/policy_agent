@@ -18,6 +18,19 @@ from .strategy_lib import render_features
 logger = logging.getLogger(__name__)
 
 _STRUCTURED_ATTEMPTS = 3
+MATERIALITY_TYPE_WEIGHTS = {
+    "new_policy": 1.0,
+    "material_update": 1.0,
+    "implementation_followup": 0.75,
+    "reaffirmation": 0.50,
+    "duplicate": 0.0,
+}
+
+
+def calibrated_materiality_score(verdict: PolicyTradeVerdict) -> float:
+    """Map the LLM's update type to an auditable soft execution weight."""
+
+    return MATERIALITY_TYPE_WEIGHTS.get(verdict.update_type, 0.0)
 
 
 def judge_policy_tradability(
@@ -49,7 +62,11 @@ def judge_policy_tradability(
         "- material_update 判断今日新事件相对历史背景是否有实质增量。新增金额/量级、生效日期、"
         "覆盖范围、执行细则、强制约束、项目订单，或草案转正式实施时才为 True；"
         "重复表态、换机构重发、例行跟进或仅改写措辞必须为 False。\n"
-        "- already_priced 是兼容旧数据的反向字段，必须等于 not material_update。\n"
+        "- update_type 五选一：new_policy / material_update / implementation_followup / reaffirmation / duplicate。\n"
+        "- materiality_score 是连续增量权重：全新/实质更新通常0.75~1，执行跟进0.4~0.75，"
+        "官方重申0.1~0.4，纯重复为0。不要因为行情强弱改变该分数。\n"
+        "- already_priced 是兼容旧数据字段，仅 duplicate=True；material_update 仅当"
+        " update_type 属于 new_policy/material_update 时为 True。\n"
         "- already_priced 不是价格判断；你看不到行情和新闻，不能因为猜测市场可能已消化而设 True。\n"
         "- 你只能使用给定的政策简报和 regime 数字；不要引入新闻、行情叙事或外部常识。\n"
         + config.language_instruction()
@@ -59,7 +76,7 @@ def judge_policy_tradability(
         f"## Regime 特征（PIT-safe，仅用于识别当前交易环境，不提供新闻）\n{render_features(features)}\n\n"
         f"## 政策简报（evaluate_policy.brief_text，PIT-safe）\n{policy_signal.brief_text}\n\n"
         "请仅综合今日新事件，输出是否值得交易、方向、置信度、expected_horizon、"
-        "material_update、already_priced 和简短理由。"
+        "update_type、materiality_score、material_update、already_priced 和简短理由。"
     )
     messages = [
         {"role": "system", "content": system_message},
@@ -68,8 +85,16 @@ def judge_policy_tradability(
 
     verdict = _invoke_structured(llm, messages)
     if verdict is not None:
+        score = max(0.0, min(1.0, float(verdict.materiality_score)))
+        if verdict.update_type == "duplicate":
+            score = 0.0
         return verdict.model_copy(
-            update={"already_priced": not verdict.material_update}
+            update={
+                "materiality_score": score,
+                "material_update": verdict.update_type
+                in {"new_policy", "material_update"},
+                "already_priced": verdict.update_type == "duplicate",
+            }
         )
 
     logger.warning("PolicyTradabilityJudge: structured output unavailable after %d attempts; neutral fallback",
@@ -106,5 +131,7 @@ def _neutral(reason: str) -> PolicyTradeVerdict:
         expected_horizon="mid",
         already_priced=True,
         material_update=False,
+        update_type="duplicate",
+        materiality_score=0.0,
         rationale=reason,
     )
