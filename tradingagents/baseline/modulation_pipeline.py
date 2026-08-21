@@ -95,6 +95,7 @@ class ModulationResult:
             "policy_conviction": self.verdict.conviction,
             "policy_expected_horizon": self.verdict.expected_horizon,
             "policy_already_priced": self.verdict.already_priced,
+            "policy_material_update": self.verdict.material_update,
             "policy_rationale": self.verdict.rationale,
             "policy_consumption_gate_enabled": ps.consumption_gate_enabled,
             "policy_consumption_gate_passed": ps.has_new_events,
@@ -163,7 +164,11 @@ class ModulationAgent:
         if tradable < max(0.0, self.config.policy_tradable_threshold):
             tradable = 0.0
         sign = {"long": 1.0, "short": -1.0, "neutral": 0.0}.get(verdict.direction, 0.0)
-        policy_adj = sign * tradable * verdict.conviction * self.config.policy_max_tilt
+        policy_adj = (
+            sign * tradable * verdict.conviction * self.config.policy_max_tilt
+            if verdict.material_update
+            else 0.0
+        )
         final_position = _clip01(base_mr + policy_adj)
         decision = BaselineDecision(
             action=_action_from_position(final_position),

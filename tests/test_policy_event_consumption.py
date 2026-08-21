@@ -3,6 +3,10 @@ from types import SimpleNamespace
 
 from tradingagents.baseline import policy_judge, policy_node
 from tradingagents.baseline.policy_gate_distillation import raw_policy_adjustment
+from tradingagents.baseline.policy_gate_distillation import (
+    EventDecayConfig,
+    trace_event_decay_policy_gate,
+)
 from tradingagents.baseline.schemas import (
     PolicySignal,
     PolicyTradeVerdict,
@@ -125,6 +129,37 @@ def test_judge_runs_once_for_aggregated_new_events(monkeypatch):
     assert len(calls) == 1
 
 
+def test_judge_normalizes_legacy_redundancy_flag_from_material_update(monkeypatch):
+    expected = PolicyTradeVerdict(
+        tradable=0.6,
+        direction="long",
+        conviction=0.6,
+        expected_horizon="mid",
+        already_priced=False,
+        material_update=False,
+        rationale="只是重复表态。",
+    )
+    monkeypatch.setattr(
+        policy_judge,
+        "_invoke_structured",
+        lambda _llm, _messages: expected,
+    )
+    signal = PolicySignal(
+        available=True,
+        industry="汽车",
+        brief_text="一条重复的新文件",
+        new_event_ids=["event-a"],
+    )
+    config = SimpleNamespace(language_instruction=lambda: "")
+
+    verdict = policy_judge.judge_policy_tradability(
+        object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
+    )
+
+    assert not verdict.material_update
+    assert verdict.already_priced
+
+
 def test_evaluate_policy_attaches_deterministic_trigger_ids(monkeypatch):
     class FakeAdvisor:
         def brief_with_triggers(self, _ticker, decision_dt, previous_dt):
@@ -166,3 +201,81 @@ def test_teacher_cannot_reuse_stored_adjustment_without_new_event():
 
     assert raw_policy_adjustment(consumed) == 0.0
     assert raw_policy_adjustment(fresh) == 0.25
+
+
+def _decay_record(date: str, *, material=True, price_pass=True, horizon="long"):
+    return {
+        "date": date,
+        "current_base_exposure": 0.2,
+        "policy_consumption_gate_enabled": True,
+        "policy_new_event_ids": [f"event-{date}"],
+        "policy_adj": 0.2,
+        "policy_direction": "long",
+        "policy_tradable": 0.8,
+        "policy_conviction": 0.8,
+        "policy_expected_horizon": horizon,
+        "policy_material_update": material,
+        "sector_return_7d": 0.01 if price_pass else -0.05,
+        "relative_return_7d": 0.0 if price_pass else -0.05,
+        "relative_return_20d": 0.01 if price_pass else -0.05,
+        "above_ma20": price_pass,
+    }
+
+
+def test_event_decay_memory_fades_without_reinjecting_old_event():
+    first = _decay_record("2025-05-12")
+    second = {
+        **_decay_record("2025-05-13"),
+        "policy_new_event_ids": [],
+        "policy_adj": 0.2,
+    }
+    steps = trace_event_decay_policy_gate(
+        [first, second],
+        config=EventDecayConfig(
+            fast_half_life=1.0,
+            long_slow_half_life=2.0,
+            saturation_scale=1.0,
+        ),
+    )
+
+    assert steps[0].accepted_adjustment > 0.0
+    assert steps[1].raw_adjustment == 0.0
+    assert 0.0 < steps[1].evidence < steps[0].evidence
+    assert 0.0 < steps[1].selected_overlay < steps[0].selected_overlay
+
+
+def test_material_update_false_blocks_event_memory_write():
+    step = trace_event_decay_policy_gate(
+        [_decay_record("2025-05-12", material=False)]
+    )[0]
+
+    assert step.raw_adjustment > 0.0
+    assert step.accepted_adjustment == 0.0
+    assert step.state_after.atoms == ()
+    assert step.target_exposure == step.base_exposure
+
+
+def test_price_failure_softens_only_slow_memory():
+    record = _decay_record("2025-05-12", price_pass=False)
+    blocked = trace_event_decay_policy_gate(
+        [record], config=EventDecayConfig(price_fail_multiplier=0.0)
+    )[0]
+    softened = trace_event_decay_policy_gate(
+        [record], config=EventDecayConfig(price_fail_multiplier=0.5)
+    )[0]
+
+    assert blocked.state_after.atoms[0].fast_value == softened.state_after.atoms[0].fast_value
+    assert blocked.state_after.atoms[0].slow_value == 0.0
+    assert softened.state_after.atoms[0].slow_value > 0.0
+
+
+def test_event_evidence_is_saturated_below_overlay_cap():
+    records = [
+        _decay_record(f"2025-05-{day:02d}")
+        for day in range(12, 18)
+    ]
+    config = EventDecayConfig(cap=0.6, saturation_scale=0.1)
+    final = trace_event_decay_policy_gate(records, config=config)[-1]
+
+    assert final.evidence > 1.0
+    assert 0.0 < final.selected_overlay <= config.cap

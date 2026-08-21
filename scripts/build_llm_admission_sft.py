@@ -175,6 +175,7 @@ def build_record(
         "policy_conviction": row.get("policy_conviction"),
         "policy_expected_horizon": row.get("policy_expected_horizon"),
         "policy_already_priced": bool(row.get("policy_already_priced", False)),
+        "policy_material_update": row.get("policy_material_update"),
         "policy_consumption_gate_enabled": bool(
             row.get("policy_consumption_gate_enabled", False)
         ),

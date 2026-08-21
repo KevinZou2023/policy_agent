@@ -83,6 +83,7 @@ class PolicyOffenseResult:
             "policy_conviction": self.verdict.conviction,
             "policy_expected_horizon": self.verdict.expected_horizon,
             "policy_already_priced": self.verdict.already_priced,
+            "policy_material_update": self.verdict.material_update,
             "policy_rationale": self.verdict.rationale,
             "policy_consumption_gate_enabled": ps.consumption_gate_enabled,
             "policy_consumption_gate_passed": ps.has_new_events,
@@ -145,8 +146,16 @@ class PolicyOffenseAgent:
 
         threshold = max(0.0, min(1.0, self.config.policy_offense_threshold))
         max_position = _clip01(self.config.policy_offense_max_position)
-        offense_score = _clip01(verdict.tradable * verdict.conviction)
-        eligible = verdict.direction == "long" and verdict.tradable >= threshold
+        offense_score = (
+            _clip01(verdict.tradable * verdict.conviction)
+            if verdict.material_update
+            else 0.0
+        )
+        eligible = (
+            verdict.material_update
+            and verdict.direction == "long"
+            and verdict.tradable >= threshold
+        )
         if eligible and self.config.policy_offense_sizing == "binary":
             final_position = max_position
         elif eligible:

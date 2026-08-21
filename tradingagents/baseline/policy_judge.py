@@ -46,8 +46,10 @@ def judge_policy_tradability(
         "- 如果政策方向不清、行业映射太泛、或只是背景噪声，direction 必须是 neutral，tradable 和 conviction 都应低。\n"
         "- expected_horizon 只能凭文本线索给 short/mid/long 档位，不要编具体天数：有生效日期、执行细则、"
         "强约束、全国/行业覆盖、多月政策周期延续的影响更偏 long；突发但短窗口的单条消息更偏 short。\n"
-        "- already_priced 只判断文本新颖度/冗余度：请把当前关键政策和简报中的同行业近期旧条目对比，"
-        "若只是重复、重申、例行跟进且没有新增量级/时点/规则/执行细节，则为 True；有新增量则为 False。\n"
+        "- material_update 判断今日新事件相对历史背景是否有实质增量。新增金额/量级、生效日期、"
+        "覆盖范围、执行细则、强制约束、项目订单，或草案转正式实施时才为 True；"
+        "重复表态、换机构重发、例行跟进或仅改写措辞必须为 False。\n"
+        "- already_priced 是兼容旧数据的反向字段，必须等于 not material_update。\n"
         "- already_priced 不是价格判断；你看不到行情和新闻，不能因为猜测市场可能已消化而设 True。\n"
         "- 你只能使用给定的政策简报和 regime 数字；不要引入新闻、行情叙事或外部常识。\n"
         + config.language_instruction()
@@ -57,7 +59,7 @@ def judge_policy_tradability(
         f"## Regime 特征（PIT-safe，仅用于识别当前交易环境，不提供新闻）\n{render_features(features)}\n\n"
         f"## 政策简报（evaluate_policy.brief_text，PIT-safe）\n{policy_signal.brief_text}\n\n"
         "请仅综合今日新事件，输出是否值得交易、方向、置信度、expected_horizon、"
-        "already_priced 和简短理由。"
+        "material_update、already_priced 和简短理由。"
     )
     messages = [
         {"role": "system", "content": system_message},
@@ -66,7 +68,9 @@ def judge_policy_tradability(
 
     verdict = _invoke_structured(llm, messages)
     if verdict is not None:
-        return verdict
+        return verdict.model_copy(
+            update={"already_priced": not verdict.material_update}
+        )
 
     logger.warning("PolicyTradabilityJudge: structured output unavailable after %d attempts; neutral fallback",
                    _STRUCTURED_ATTEMPTS)
@@ -100,6 +104,7 @@ def _neutral(reason: str) -> PolicyTradeVerdict:
         direction="neutral",
         conviction=0.0,
         expected_horizon="mid",
-        already_priced=False,
+        already_priced=True,
+        material_update=False,
         rationale=reason,
     )

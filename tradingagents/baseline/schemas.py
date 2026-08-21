@@ -309,9 +309,16 @@ class PolicyTradeVerdict(BaseModel):
     already_priced: bool = Field(
         default=False,
         description=(
-            "文本新颖度/冗余判断：True=相对政策简报里的同行业近期旧条目，这次只是重复、重申、例行跟进，"
-            "缺少新增量；False=有新的量级、时点、规则、执行细节、覆盖对象或监管约束。"
+            "兼容旧数据的冗余标记，必须等于 not material_update。"
             "这不是价格判断，不能因为行情可能已涨而设 True。"
+        ),
+    )
+    material_update: bool = Field(
+        default=True,
+        description=(
+            "今日新事件相对历史政策是否包含可验证的实质增量。只有新增金额/量级、生效日期、"
+            "覆盖范围、执行细则、强制约束、项目订单，或草案转正式实施时为 True；"
+            "换机构重发、重复表态、例行跟进、仅改写措辞时为 False。"
         ),
     )
     rationale: str = Field(

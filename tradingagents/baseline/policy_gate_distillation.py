@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable
 
@@ -83,6 +84,214 @@ class DistillTeacherStep:
             or abs(after.cell) > EPS
             or after.cash_remaining > 0
         )
+
+
+@dataclass(frozen=True)
+class EventDecayConfig:
+    """Event-level dual-decay teacher kept parallel to the legacy gate.
+
+    Each material event is injected once. A fast component captures the
+    announcement response, while a horizon-dependent slow component carries
+    persistent effects. Price confirmation scales only the slow component.
+    """
+
+    kappa: float = 1.0
+    cap: float = 0.60
+    saturation_scale: float = 0.50
+    fast_weight: float = 0.35
+    fast_half_life: float = 2.0
+    short_slow_half_life: float = 0.0
+    mid_slow_half_life: float = 5.0
+    long_slow_half_life: float = 20.0
+    price_fail_multiplier: float = 0.50
+    cash_h: int = 5
+    min_quality: float = 0.0
+    sector_return_7d_min: float = 0.0
+    relative_return_7d_min: float = -0.02
+    relative_return_20d_min: float = 0.0
+    ma_window: int = 20
+    prune_below: float = 1e-5
+
+    def price_gate_config(self) -> DistillGateConfig:
+        return DistillGateConfig(
+            kappa=self.kappa,
+            cap=self.cap,
+            sector_return_7d_min=self.sector_return_7d_min,
+            relative_return_7d_min=self.relative_return_7d_min,
+            relative_return_20d_min=self.relative_return_20d_min,
+            ma_window=self.ma_window,
+        )
+
+
+@dataclass(frozen=True)
+class EventMemoryAtom:
+    event_key: str
+    fast_value: float
+    slow_value: float
+    slow_half_life: float
+
+    @property
+    def value(self) -> float:
+        return self.fast_value + self.slow_value
+
+
+@dataclass(frozen=True)
+class EventDecayState:
+    atoms: tuple[EventMemoryAtom, ...] = ()
+    cash_remaining: int = 0
+
+    @property
+    def evidence(self) -> float:
+        return sum(atom.value for atom in self.atoms)
+
+
+@dataclass(frozen=True)
+class EventDecayStep:
+    date: str
+    base_exposure: float
+    raw_adjustment: float
+    accepted_adjustment: float
+    material_update: bool
+    price_confirmed: bool | None
+    state_before: EventDecayState
+    state_after: EventDecayState
+    evidence: float
+    selected_overlay: float
+    target_exposure: float
+    cash_triggered: bool
+    cash_active: bool
+
+
+def is_material_update(record: dict[str, Any]) -> bool:
+    """Prefer the explicit material-update label, with legacy compatibility."""
+
+    explicit = record.get("policy_material_update", record.get("material_update"))
+    if explicit is not None:
+        return bool(explicit)
+    return not bool(
+        record.get("policy_already_priced", record.get("repeated_or_digested", False))
+    )
+
+
+def _decay_factor(half_life: float) -> float:
+    if half_life <= 0.0:
+        return 0.0
+    return 0.5 ** (1.0 / half_life)
+
+
+def _decay_atom(atom: EventMemoryAtom, config: EventDecayConfig) -> EventMemoryAtom | None:
+    fast = atom.fast_value * _decay_factor(config.fast_half_life)
+    slow = atom.slow_value * _decay_factor(atom.slow_half_life)
+    if abs(fast) + abs(slow) < config.prune_below:
+        return None
+    return EventMemoryAtom(
+        event_key=atom.event_key,
+        fast_value=fast,
+        slow_value=slow,
+        slow_half_life=atom.slow_half_life,
+    )
+
+
+def _slow_half_life(record: dict[str, Any], config: EventDecayConfig) -> float:
+    horizon = str(
+        record.get("policy_expected_horizon", record.get("expected_horizon", "mid"))
+        or "mid"
+    ).strip().lower()
+    if horizon in {"short", "near_term", "short_term", "days"}:
+        return config.short_slow_half_life
+    if horizon in {"long", "long_term", "structural", "months"}:
+        return config.long_slow_half_life
+    return config.mid_slow_half_life
+
+
+def _event_key(record: dict[str, Any], index: int) -> str:
+    ids = record.get("policy_new_event_ids") or []
+    if ids:
+        return "+".join(str(value) for value in ids)
+    return f"{record.get('date') or record.get('trade_date') or index}|{index}"
+
+
+def trace_event_decay_policy_gate(
+    records: Iterable[dict[str, Any]],
+    *,
+    config: EventDecayConfig | None = None,
+    initial_state: EventDecayState | None = None,
+) -> list[EventDecayStep]:
+    """Replay the experimental event-level fast/slow decay teacher."""
+
+    config = config or EventDecayConfig()
+    state = initial_state or EventDecayState()
+    out: list[EventDecayStep] = []
+    price_config = config.price_gate_config()
+    for index, record in enumerate(records):
+        before = state
+        atoms = tuple(
+            decayed
+            for atom in state.atoms
+            if (decayed := _decay_atom(atom, config)) is not None
+        )
+        raw_adj = raw_policy_adjustment(record)
+        material = is_material_update(record)
+        accepted = (
+            accepted_policy_adjustment(raw_adj, price_config)
+            if material
+            else 0.0
+        )
+        quality = clip01(record.get("policy_tradable", record.get("tradability"))) * clip01(
+            record.get("policy_conviction", record.get("conviction"))
+        )
+        if accepted > EPS and quality < config.min_quality:
+            accepted = 0.0
+
+        price_confirmed: bool | None = None
+        if accepted > EPS:
+            price_confirmed = rev7_pass(record, "long", price_config)
+            slow_half_life = _slow_half_life(record, config)
+            slow_multiplier = 1.0 if price_confirmed else config.price_fail_multiplier
+            atom = EventMemoryAtom(
+                event_key=_event_key(record, index),
+                fast_value=accepted * config.fast_weight,
+                slow_value=(
+                    accepted * (1.0 - config.fast_weight) * slow_multiplier
+                    if slow_half_life > 0.0
+                    else 0.0
+                ),
+                slow_half_life=slow_half_life,
+            )
+            atoms = (*atoms, atom)
+
+        cash_triggered = accepted < -EPS
+        cash_remaining = config.cash_h if cash_triggered else state.cash_remaining
+        cash_active = cash_remaining > 0
+        evidence = sum(atom.value for atom in atoms)
+        scale = max(abs(config.saturation_scale), 1e-6)
+        overlay = config.cap * math.tanh(evidence / scale)
+        base = clip01(record.get("current_base_exposure", record.get("base_mr")))
+        target = clip01(base + overlay)
+        if cash_active:
+            target = 0.0
+            cash_remaining -= 1
+
+        after = EventDecayState(atoms=atoms, cash_remaining=cash_remaining)
+        out.append(
+            EventDecayStep(
+                date=str(record.get("date") or record.get("trade_date"))[:10],
+                base_exposure=base,
+                raw_adjustment=raw_adj,
+                accepted_adjustment=accepted,
+                material_update=material,
+                price_confirmed=price_confirmed,
+                state_before=before,
+                state_after=after,
+                evidence=evidence,
+                selected_overlay=overlay,
+                target_exposure=target,
+                cash_triggered=cash_triggered,
+                cash_active=cash_active,
+            )
+        )
+        state = after
+    return out
 
 
 def _number(value: Any) -> float | None:
@@ -319,7 +528,7 @@ def trace_fixed_policy_gate(
         before = state
         base = clip01(record.get("current_base_exposure", record.get("base_mr")))
         raw_adj = raw_policy_adjustment(record)
-        digested = bool(record.get("policy_already_priced", record.get("repeated_or_digested", False)))
+        digested = not is_material_update(record)
         accepted_adj = 0.0 if config.use_digestion and digested else accepted_policy_adjustment(raw_adj, config)
 
         hard = state.hard

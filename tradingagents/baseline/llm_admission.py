@@ -168,6 +168,7 @@ def build_user_prompt(record: dict[str, Any]) -> str:
             "conviction": clip01(record.get("conviction", record.get("policy_conviction"))),
             "expected_horizon": record.get("expected_horizon") or record.get("policy_expected_horizon"),
             "repeated_or_digested": bool(record.get("repeated_or_digested", record.get("policy_already_priced", False))),
+            "material_update": record.get("policy_material_update"),
             "has_new_industry_event": bool(record.get("policy_new_event_ids")),
             "new_industry_event_count": len(record.get("policy_new_event_ids") or []),
             "rationale": record.get("rationale") or record.get("policy_rationale") or "",
