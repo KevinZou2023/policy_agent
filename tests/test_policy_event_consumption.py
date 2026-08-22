@@ -87,7 +87,10 @@ def test_judge_short_circuits_when_only_historical_context_exists(monkeypatch):
         brief_text="历史政策背景",
         new_event_ids=[],
     )
-    config = SimpleNamespace(language_instruction=lambda: "")
+    config = SimpleNamespace(
+        language_instruction=lambda: "",
+        policy_judge_cache_enabled=False,
+    )
 
     verdict = policy_judge.judge_policy_tradability(
         object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
@@ -120,7 +123,10 @@ def test_judge_runs_once_for_aggregated_new_events(monkeypatch):
         brief_text="两条今日新事件",
         new_event_ids=["event-a", "event-b"],
     )
-    config = SimpleNamespace(language_instruction=lambda: "")
+    config = SimpleNamespace(
+        language_instruction=lambda: "",
+        policy_judge_cache_enabled=False,
+    )
 
     verdict = policy_judge.judge_policy_tradability(
         object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
@@ -153,7 +159,10 @@ def test_judge_normalizes_legacy_redundancy_flag_from_material_update(monkeypatc
         brief_text="一条重复的新文件",
         new_event_ids=["event-a"],
     )
-    config = SimpleNamespace(language_instruction=lambda: "")
+    config = SimpleNamespace(
+        language_instruction=lambda: "",
+        policy_judge_cache_enabled=False,
+    )
 
     verdict = policy_judge.judge_policy_tradability(
         object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
@@ -180,6 +189,50 @@ def test_materiality_type_calibration_is_soft_and_auditable():
     assert calibrated_materiality_score(verdict("implementation_followup")) == 0.75
     assert calibrated_materiality_score(verdict("reaffirmation")) == 0.5
     assert calibrated_materiality_score(verdict("duplicate")) == 0.0
+
+
+def test_policy_judge_reuses_content_addressed_cache(monkeypatch):
+    cached = PolicyTradeVerdict(
+        tradable=0.7,
+        direction="long",
+        conviction=0.8,
+        expected_horizon="long",
+        update_type="new_policy",
+        materiality_score=1.0,
+        rationale="cached",
+    )
+    monkeypatch.setattr(policy_judge, "_load_cached_verdict", lambda _key: cached)
+    monkeypatch.setattr(
+        policy_judge,
+        "_invoke_structured",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("LLM should not run")),
+    )
+    signal = PolicySignal(
+        available=True,
+        industry="汽车",
+        brief_text="新政策",
+        new_event_ids=["event-a"],
+    )
+    config = SimpleNamespace(
+        language_instruction=lambda: "",
+        policy_judge_cache_enabled=True,
+        llm_provider="deepseek",
+        trader_model="deepseek-v4-flash",
+    )
+
+    verdict = policy_judge.judge_policy_tradability(
+        object(), "516110.SH", "2025-05-12", RegimeFeatures(), signal, config
+    )
+
+    assert verdict == cached
+
+
+def test_policy_judge_cache_key_changes_with_model():
+    messages = [{"role": "user", "content": "same prompt"}]
+    flash = SimpleNamespace(llm_provider="deepseek", trader_model="flash")
+    pro = SimpleNamespace(llm_provider="deepseek", trader_model="pro")
+
+    assert policy_judge._cache_key(messages, flash) != policy_judge._cache_key(messages, pro)
 
 
 def test_evaluate_policy_attaches_deterministic_trigger_ids(monkeypatch):

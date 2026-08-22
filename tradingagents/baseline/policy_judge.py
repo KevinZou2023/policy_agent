@@ -8,8 +8,13 @@ to add or subtract a bounded tilt from the fixed MEAN_REVERT base.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
+from datetime import datetime, timezone
 
+from tradingagents import storage
 from tradingagents.agents.utils.structured import bind_structured
 
 from .schemas import PolicySignal, PolicyTradeVerdict, RegimeFeatures
@@ -18,6 +23,8 @@ from .strategy_lib import render_features
 logger = logging.getLogger(__name__)
 
 _STRUCTURED_ATTEMPTS = 3
+_CACHE_COLLECTION = "policy_judge_cache"
+_CACHE_SCHEMA_VERSION = "policy-materiality-v3"
 MATERIALITY_TYPE_WEIGHTS = {
     "new_policy": 1.0,
     "material_update": 1.0,
@@ -31,6 +38,53 @@ def calibrated_materiality_score(verdict: PolicyTradeVerdict) -> float:
     """Map the LLM's update type to an auditable soft execution weight."""
 
     return MATERIALITY_TYPE_WEIGHTS.get(verdict.update_type, 0.0)
+
+
+def _cache_enabled(config) -> bool:
+    configured = getattr(config, "policy_judge_cache_enabled", None)
+    if configured is not None:
+        return bool(configured)
+    return os.getenv("POLICY_JUDGE_CACHE_ENABLED", "1") != "0"
+
+
+def _cache_key(messages, config) -> str:
+    payload = {
+        "schema_version": _CACHE_SCHEMA_VERSION,
+        "provider": getattr(config, "llm_provider", ""),
+        "model": getattr(config, "trader_model", ""),
+        "messages": messages,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _load_cached_verdict(cache_key: str) -> PolicyTradeVerdict | None:
+    try:
+        row = storage.docs().get(_CACHE_COLLECTION, cache_key)
+        if row and row.get("schema_version") == _CACHE_SCHEMA_VERSION:
+            return PolicyTradeVerdict.model_validate(row.get("verdict") or {})
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("PolicyTradabilityJudge cache read failed: %s", exc)
+    return None
+
+
+def _store_cached_verdict(cache_key: str, verdict: PolicyTradeVerdict, config) -> None:
+    try:
+        docs = storage.docs()
+        row = {
+            "_id": cache_key,
+            "schema_version": _CACHE_SCHEMA_VERSION,
+            "provider": getattr(config, "llm_provider", ""),
+            "model": getattr(config, "trader_model", ""),
+            "verdict": verdict.model_dump(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if docs.get(_CACHE_COLLECTION, cache_key) is None:
+            docs.insert(_CACHE_COLLECTION, row)
+        else:
+            docs.update(_CACHE_COLLECTION, cache_key, row)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("PolicyTradabilityJudge cache write failed: %s", exc)
 
 
 def judge_policy_tradability(
@@ -83,12 +137,18 @@ def judge_policy_tradability(
         {"role": "user", "content": user_message},
     ]
 
+    cache_key = _cache_key(messages, config)
+    if _cache_enabled(config):
+        cached = _load_cached_verdict(cache_key)
+        if cached is not None:
+            return cached
+
     verdict = _invoke_structured(llm, messages)
     if verdict is not None:
         score = max(0.0, min(1.0, float(verdict.materiality_score)))
         if verdict.update_type == "duplicate":
             score = 0.0
-        return verdict.model_copy(
+        normalized = verdict.model_copy(
             update={
                 "materiality_score": score,
                 "material_update": verdict.update_type
@@ -96,6 +156,9 @@ def judge_policy_tradability(
                 "already_priced": verdict.update_type == "duplicate",
             }
         )
+        if _cache_enabled(config):
+            _store_cached_verdict(cache_key, normalized, config)
+        return normalized
 
     logger.warning("PolicyTradabilityJudge: structured output unavailable after %d attempts; neutral fallback",
                    _STRUCTURED_ATTEMPTS)
