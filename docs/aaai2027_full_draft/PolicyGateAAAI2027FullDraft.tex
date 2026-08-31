@@ -1,0 +1,573 @@
+\documentclass[letterpaper]{article}
+\usepackage[submission]{aaai2027}
+\usepackage[hyphens]{url}
+\usepackage{graphicx}
+\urlstyle{rm}
+\def\UrlFont{\rm}
+\usepackage{natbib}
+\usepackage{caption}
+\frenchspacing
+\usepackage{booktabs}
+\usepackage{amsmath}
+
+\pdfinfo{
+/TemplateVersion (2027.1)
+}
+
+\setcounter{secnumdepth}{0}
+
+\title{Policy Signals as Sparse Event Memories: Risk-Aware LLM Gating for A-Share Sector Trading}
+
+\author{
+    Anonymous Submission
+}
+\affiliations{
+    Anonymous Institution
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Policy documents are a central information source in the Chinese A-share
+market, but converting them into tradable signals is difficult because policy
+language is sparse, repetitive, state-dependent, and asymmetric across positive
+and negative shocks. This paper studies whether large language model (LLM)
+policy judgments can be converted into sector ETF trading signals under a
+strict point-in-time protocol. We propose a Parameterized Policy Gate that
+separates semantic interpretation from execution: an LLM judge maps policy
+documents to signed semantic shocks, novelty and market gates decide whether
+the shock should be admitted, an LSTM-inspired external memory cell accumulates
+accepted shocks over time, and a long-only risk gate converts negative policy
+signals into cash exposure rather than short positions. The gate parameters
+are selected by walk-forward calibration using only past data and are evaluated
+with T+1 next-open execution and ETF transaction costs. On a 2024--2025
+out-of-sample A-share sector ETF panel selected ex ante from 2023 policy
+density, the execution-calibrated gate improves all five matched no-policy
+bases, with gains of 2.85 to 9.81 percentage points. Event-level bootstrap,
+ablation, placebo, regime, and failure-case analyses show that the value of
+policy text is sparse and execution-dependent rather than a dense daily
+forecasting signal.
+\end{abstract}
+
+\section{Introduction}
+
+Policy communication is an important driver of asset prices in markets where
+regulation, industrial planning, and administrative guidance shape investor
+expectations. In the Chinese A-share market, policy documents can affect
+sector ETFs through subsidies, restrictions, supervisory campaigns, and
+macro-stabilization programs. This paper studies the sector-level trading
+problem of converting policy documents into daily long-only ETF exposures
+under realistic point-in-time and execution constraints.
+
+This problem is challenging because policy text is not a dense forecasting
+signal. First, policy events are sparse: most trading days contain no
+sector-relevant policy shock, while a few policy windows carry most of the
+economic value. Second, policy documents are repetitive: a new document may
+only restate an already-known policy theme, and blindly refreshing a position
+on repeated text can overstate the signal. Third, policy effects are
+state-dependent: positive policy language may be tradable in a confirmed
+market regime but noisy in a weak market. Finally, positive and negative
+policy shocks are asymmetric under A-share constraints, because investors can
+reduce exposure or move to cash but cannot implement unconstrained short
+selling in the sector ETF setting.
+
+Recent news-driven trading and LLM-finance methods show that textual
+information can improve financial decisions
+\citep{boudoukh2013news,yang2023spotlight,liang2021adaptive,lopezlira2023chatgpt,kim2026riskmanager}.
+However, using an LLM as a direct trading agent is not sufficient for this
+setting. An LLM can read policy semantics, but it does not naturally maintain
+a point-in-time market memory, track whether a repeated policy has already
+been priced, or enforce A-share-tradable execution. The technical question is
+therefore not only whether an LLM can judge policy direction, but how signed
+policy shocks should be filtered, remembered, and converted into feasible
+positions.
+
+We propose a Parameterized Policy Gate for risk-aware policy signal modeling.
+The core idea is to keep semantic interpretation and trading execution
+separate. The LLM judge converts policy documents into signed shocks with
+direction and intensity. Input gates then admit only shocks that are novel and,
+for positive policy, market-confirmed. Accepted shocks enter an external
+memory cell that decays and accumulates over time, producing a policy state
+that can persist through policy windows. A long-only execution gate maps this
+state to sector ETF exposure and converts negative shocks into temporary cash
+windows. The resulting framework is simple, auditable, and parameterized,
+which allows the key execution parameters to be selected by walk-forward
+calibration instead of being justified only by full-sample tuning.
+
+Our experiments are designed to test both economic value and mechanism
+validity. We construct a policy-rich A-share sector ETF panel using only 2023
+policy-density and tradability criteria, then evaluate the fixed and
+walk-forward policy gates on 2024--2025 strict out-of-sample data. The final
+walk-forward arm selects parameters inside the same BacktestEngine execution
+environment used for testing, including T+1 next-open fills and ETF costs. The
+execution-calibrated gate improves all five matched no-policy bases, with the
+largest gains on MR, DEFENSIVE, and CASH. Event-level bootstrap tests show
+that the alpha appears on policy-triggered windows, while ablations and
+placebos show that the gains do not come from raw LLM directions, random
+policy dates, or market-only triggers.
+
+Our contributions are threefold. First, we formulate A-share policy text
+trading as a point-in-time sparse event-memory problem rather than as dense
+daily return forecasting. Second, we introduce a Parameterized Policy Gate
+that combines LLM semantic shocks, novelty filtering, market confirmation,
+external memory, and long-only risk-off execution. Third, we provide an
+execution-aware empirical protocol with walk-forward parameter selection,
+event-level significance tests, ablations, placebos, regime analysis, and a
+documented failure case.
+
+\section{Related Work}
+
+\textbf{News-driven quantitative trading.}
+News-driven trading methods use textual information to adjust portfolio
+exposure or risk. Early textual finance studies show that news content can
+explain stock-price movements beyond coarse market variables
+\citep{boudoukh2013news}. Recent news-driven portfolio methods optimize
+trading trajectories or risk-sensitive objectives from news streams
+\citep{yang2023spotlight,liang2021adaptive}. These methods motivate the use
+of text as a tradable information source, but policy documents introduce a
+different execution problem: policy shocks are sparse, repeated, and often
+valuable only after being filtered by market state. Our work focuses on this
+policy-specific signal modeling problem rather than treating all news as a
+dense daily input stream.
+
+\textbf{LLMs for financial text and risk filtering.}
+Large language models can interpret financial language and have been shown to
+extract return-relevant sentiment or risk signals from text
+\citep{lopezlira2023chatgpt,kim2026riskmanager}. These studies support the
+use of LLMs as semantic readers, but they also highlight the need to constrain
+LLM outputs with downstream trading logic. Our framework uses the LLM only as
+a point-in-time semantic judge. The trading system, rather than the LLM,
+handles novelty, memory, execution constraints, and risk-off behavior.
+
+\textbf{Temporal memory and gated execution.}
+Temporal gating is useful when a signal should persist, decay, or be
+suppressed depending on context. The policy setting has a natural analogy to
+external memory: accepted policy shocks should accumulate during policy
+campaigns but decay when no new information arrives. Unlike a trained neural
+sequence model, our memory cell is transparent and parameterized. This design
+is appropriate for the small-sample financial setting because each parameter
+has an execution interpretation and can be calibrated by walk-forward
+validation.
+
+\section{Method}
+
+\subsection{Overview}
+
+We model policy trading as a daily sector ETF allocation problem. On trading
+day $t$, the system observes historical prices, base-strategy exposure
+$b_t \in [0,1]$, and policy judgments that have entered the point-in-time
+database. It outputs a target ETF exposure $w_t \in [0,1]$ for the next
+execution period. Figure~\ref{fig:architecture} summarizes the proposed
+Parameterized Policy Gate.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.95\textwidth]{Figures/policy_gate_architecture.pdf}
+\caption{Parameterized Policy Gate. Policy documents are converted into signed
+semantic shocks, filtered by novelty and market state, written into an
+LSTM-inspired external memory cell, and mapped to A-share-tradable sector ETF
+exposure.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{LLM Semantic Policy Shock}
+
+The first module converts a policy document into a signed semantic shock. For
+each sector-day, the LLM judge produces a tradability decision, direction,
+conviction, expected horizon, already-priced flag, and short rationale. We
+convert the direction and conviction into a scalar shock $s_t$, where positive
+values represent supportive policy and negative values represent adverse
+policy. Neutral or non-tradable judgments are mapped to zero. This module is
+needed because policy documents rarely contain explicit trading labels; the
+LLM supplies the semantic interpretation while leaving execution to later
+modules.
+
+\subsection{Input Gates: Novelty and Market Confirmation}
+
+The input gates decide whether a semantic shock should enter the memory cell.
+The novelty gate suppresses shocks marked as already priced, preventing
+repeated policy language from refreshing a position simply because it appears
+again. The market gate applies a price-confirmation rule to positive policy
+signals. In the main specification, the rev7 gate admits positive shocks when
+recent sector return and relative return are not materially negative or when
+the sector has regained a simple moving-average confirmation. Negative shocks
+are treated differently: because they are used for risk-off execution, the
+short-cash gate can respond without requiring a positive trend confirmation.
+
+Formally, the admitted shock is
+\[
+a_t =
+\begin{cases}
+s_t, & \text{if admitted by the input gates},\\
+0, & \text{otherwise}.
+\end{cases}
+\]
+This design separates semantic relevance from tradability. A policy can be
+semantically supportive but not yet tradable, and a repeated document can be
+semantically relevant but already reflected in exposure.
+
+\subsection{External Policy Memory Cell}
+
+The memory cell turns sparse policy shocks into a persistent policy state.
+Given admitted shock $a_t$, previous memory $c_{t-1}$, decay rate $\lambda$,
+and cap $C$, the cell updates as
+\[
+c_t = \mathrm{clip}(\lambda c_{t-1} + a_t, -C, C).
+\]
+The decay term forgets stale policy information, while accumulation allows
+dense policy windows to build larger exposure than isolated one-day signals.
+This is the LSTM-inspired component of the framework: the model has an
+external state, an input gate, a forgetting mechanism, and an output mapping,
+but remains transparent enough for financial validation.
+
+\subsection{Long-Only Risk-Aware Execution}
+
+The output module maps the policy state into an A-share-tradable target
+exposure. For positive memory, the target position is the clipped sum of base
+exposure and policy overlay:
+\[
+w_t = \mathrm{clip}(b_t + c_t, 0, 1).
+\]
+For negative policy shocks, the model does not short the ETF. Instead, the
+short-cash gate sets exposure to cash for a fixed horizon $H$, which implements
+risk-off behavior within the long-only sector ETF setting. This design is
+important because a negative policy signal is most naturally tradable as
+exposure reduction, not as unconstrained short selling.
+
+\subsection{Walk-Forward Parameter Calibration}
+
+The gate is parameterized by holding horizon $H$, memory decay $\lambda$,
+market gate, and short gate. To reduce full-sample tuning risk, we select
+parameters with rolling walk-forward calibration. Each test quarter uses only
+the previous 12 months to choose from a small pre-declared grid:
+$H \in \{5,10,15,20\}$, $\lambda \in \{0.85,0.90,0.93\}$,
+market gate $\in \{\mathrm{off}, \mathrm{rev7}\}$, and short gate
+$\in \{\mathrm{off}, cash\_H\}$. The final main experiment scores the grid
+inside BacktestEngine, so both selection and testing use the same T+1
+next-open execution and ETF-cost assumptions.
+
+\section{Experiments}
+
+Our experiments ask whether Chinese policy documents can be converted into
+tradable A-share sector signals under strict point-in-time evaluation, whether
+the policy memory gate adds value beyond matched no-policy bases and raw LLM
+directions, and whether the resulting alpha is dense or concentrated around
+sparse policy windows. We use LLMs as semantic filters rather than
+unconstrained trading agents, following news-driven and LLM-finance studies
+\citep{boudoukh2013news,yang2023spotlight,liang2021adaptive,lopezlira2023chatgpt,kim2026riskmanager}.
+
+\subsection{Experimental Setting and Point-in-Time Protocol}
+
+\textbf{Task.}
+We evaluate daily sector ETF allocation in the Chinese A-share market. On each
+trading day, a strategy observes historical ETF prices and the policy
+judgments available at that time, then outputs a target exposure for the next
+execution period. Long-only A-share constraints are enforced: target exposure
+is clipped to $[0,1]$, and negative policy does not create short positions.
+
+\textbf{Point-in-time policy signal.}
+The main signal-generation protocol is strict point-in-time (PIT), denoted
+leak0. A policy judgment can be used only after it enters the daily decision
+database. The LLM output is reused from the persisted daily decisions and is
+not regenerated during these experiments. Each policy record contains
+tradability, direction, conviction, horizon, an already-priced flag, and a
+short rationale.
+
+\textbf{Evaluation period.}
+The year 2023 is used for warm-up, diagnostics, and ex-ante panel
+construction. The main out-of-sample (OOS) test period is 2024--2025. For the
+walk-forward policy gate, each test quarter is evaluated using parameters
+selected only from earlier data. The default selection window is 12 months of
+training followed by 3 months of testing. In the final OOS table, parameter
+selection itself is performed under the same execution engine used for testing,
+rather than under the faster signal replay.
+
+\textbf{Execution audit.}
+The main performance and ablation tables are audited with BacktestEngine:
+T+1 next-open fills, ETF transaction costs, limit-up/down safeguards, terminal
+liquidation, and target weights bounded in $[0,1]$. Thus a signal observed
+after the close of day $t$ can only trade at the next available open.
+
+\subsection{Policy Database and Policy-Rich Sector Panel}
+
+Table~\ref{tab:dataset-manifest} summarizes the policy-data artifacts. The
+database is layered: raw policy documents provide the textual corpus,
+extracted events provide normalized policy signals, and daily decision records
+provide the strict PIT trading panel. Because full-text redistribution rights
+are unresolved, the safer public artifact is metadata plus extracted policy
+signals.
+
+\begin{table*}[t]
+\centering
+\begin{tabular}{lrrl}
+\toprule
+Artifact & Rows & Period & Role in Experiments \\
+\midrule
+Raw policy documents & 3271 & 2023--2025 & source corpus and metadata audit \\
+High-precision policy events & 2376 & 2023--2025 & LLM-judged tradable policy signals \\
+Broad policy-event audit & 7805 & 2023--2025 & coverage and sector-density check \\
+Daily decision panel & 3611 & 2023--2025 & strict PIT sector-day decision records \\
+\bottomrule
+\end{tabular}
+\caption{Policy database manifest. Raw policy documents, extracted events, and
+daily decision records are tracked separately to make source coverage and the
+point-in-time trading protocol auditable.}
+\label{tab:dataset-manifest}
+\end{table*}
+
+We construct the main policy-rich sector panel using only 2023 information.
+This panel is an ex-ante selection device, not a report of final trading
+signals. Sectors are selected by policy density, availability of stable
+tradable ETFs, clear sector-policy mapping, and non-degenerate policy firing
+behavior. The selection is not based on 2024--2025 trading performance. Real
+estate is excluded from the main panel and reserved for appendix analysis
+because its 2024 buy-and-hold behavior is extreme. Table~\ref{tab:sector-panel}
+uses a single 2023 strict-raw audit file for all sectors, avoiding mixed
+filtered-only and broader-filter counts.
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{llrrl}
+\toprule
+Sector & ETF & Raw & Usable & Note \\
+\midrule
+Medical & 512010.SH & 241 & 164 & high density \\
+Transport & 159666.SZ & 164 & 118 & high density \\
+Computer & 512720.SH & 143 & 115 & clear mapping \\
+Auto & 516110.SH & 101 & 77 & stable ETF \\
+Securities & 512880.SH & 100 & 76 & high density \\
+Real estate & 512200.SH & 73 & 53 & appendix only \\
+\bottomrule
+\end{tabular}}
+\caption{Policy-rich sector panel constructed from 2023 information only.
+All counts use the same strict-raw 2023 recrawl audit. ``Usable'' removes
+routine and repeated events. The main panel uses five tradable sector ETFs and
+excludes real estate from the primary results.}
+\label{tab:sector-panel}
+\end{table}
+
+\subsection{Compared Strategies and Policy-Gate Variants}
+
+We evaluate incremental value over matched no-policy base strategies. The base
+set consists of buy-and-hold (B\&H), mean reversion (MR), moving-average trend
+following (TREND), a half-sized defensive trend rule (DEFENSIVE), and cash
+(CASH). CASH is included to test whether the policy gate alone identifies
+tradable windows without any non-policy exposure.
+
+The three primary arms are: \emph{Base only}, which does not use policy
+information; \emph{Fixed policy gate}, which uses
+$H=10,\lambda=0.90,\mathrm{market}=rev7,\mathrm{short}=cash\_H$ with
+novelty filtering and cell accumulation; and \emph{Execution-calibrated
+walk-forward gate}, which selects parameters from a small pre-declared grid
+using only past windows. The grid contains holding horizon in \{5, 10, 15,
+20\}, memory decay in \{0.85, 0.90, 0.93\}, market gate in \{off, rev7\}, and
+short gate in \{off, cash\_H\}. The objective is the training-window edge over
+the matched base, scored by BacktestEngine with the same T+1 next-open and ETF
+cost setting used for OOS testing. The faster close-to-close replay is retained
+only as a diagnostic comparison.
+
+\subsection{Main Out-of-Sample Performance}
+
+Table~\ref{tab:main-oos} reports strict 2024--2025 OOS performance under T+1
+next-open execution with ETF costs. The final walk-forward arm selects
+parameters inside the same execution engine used for testing. This closes a
+remaining gap in which parameters could be selected in a cheaper replay and
+only later audited with realistic execution. The execution-calibrated
+walk-forward gate improves all five matched no-policy bases. The largest gains
+appear for MR, DEFENSIVE, and CASH, suggesting that policy signals are most
+useful as an alpha overlay and risk-control module rather than as a replacement
+for broad market exposure.
+
+Execution-based selection produces nearly the same parameter trajectory as the
+fast replay: B\&H and MR select identical configurations in all eight OOS
+quarters, while TREND, DEFENSIVE, and CASH differ in only two, one, and two
+quarters, respectively. The learned pattern is interpretable. Early OOS
+windows prefer longer memory with market confirmation and risk-off cash, while
+later windows often shorten the horizon and disable market confirmation when
+the matched base already supplies trend control. The short-cash gate is
+selected in almost every quarter.
+
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Base & Base Ret. & Fixed Ret. & Replay-WF & Exec-WF & Exec Edge & Exec Sharpe & Exec MaxDD & Exec Exp. \\
+\midrule
+B\&H      & 13.23 & 15.85 & 16.08 & 16.08 & 2.85 & 0.71 & -16.49 & 0.93 \\
+MR        &  4.01 & 12.89 & 13.18 & 13.18 & 9.17 & 0.74 & -13.32 & 0.70 \\
+TREND     & 10.51 & 13.09 & 14.05 & 14.52 & 4.01 & 0.70 & -14.37 & 0.62 \\
+DEFENSIVE &  5.21 & 12.68 & 14.02 & 14.15 & 8.94 & 0.72 & -12.19 & 0.57 \\
+CASH      &  0.00 &  8.13 &  9.32 &  9.81 & 9.81 & 0.85 &  -7.18 & 0.35 \\
+\bottomrule
+\end{tabular}}
+\caption{Main strict OOS performance on 2024--2025 under BacktestEngine T+1
+next-open execution with ETF costs. Returns and edges are percentage points.
+Replay-WF selects parameters with the fast signal replay and then audits them
+under BacktestEngine. Exec-WF selects and tests parameters under BacktestEngine,
+so it is the final main arm.}
+\label{tab:main-oos}
+\end{table*}
+
+\subsection{Event-Level Policy Alpha}
+
+Policy shocks are sparse, so daily return tests are not the most direct test
+of the mechanism. We therefore evaluate event windows where the policy gate
+actually changes exposure. An event is a policy-trigger day on which the tested
+policy gate changes the matched base exposure by more than 0.03. We then
+measure future return edges over $t+10$ and $t+20$ trading days and bootstrap
+events with 5000 resamples.
+
+Table~\ref{tab:event-bootstrap} supports the sparse-alpha hypothesis. The
+event-window edge is significant for MR, TREND, DEFENSIVE, and CASH. B\&H is
+the exception: because buy-and-hold already maintains near-full exposure, the
+policy gate has little room to change event exposure.
+
+\begin{table*}[t]
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Base & $N_{10}$ & $t+10$ Edge & 95\% CI & $p_{10}$ & $N_{20}$ & $t+20$ Edge & 95\% CI & $p_{20}$ \\
+\midrule
+B\&H      &  69 & 0.01 & $[-0.78, 0.91]$ & 0.9692 &  69 & 0.61 & $[-0.39, 1.68]$ & 0.2292 \\
+MR        & 847 & 0.55 & $[ 0.36, 0.74]$ & 0.0000 & 816 & 0.94 & $[ 0.67, 1.21]$ & 0.0000 \\
+TREND     & 481 & 0.14 & $[ 0.02, 0.26]$ & 0.0256 & 456 & 0.17 & $[ 0.03, 0.32]$ & 0.0192 \\
+DEFENSIVE &1025 & 0.50 & $[ 0.36, 0.65]$ & 0.0000 & 987 & 0.84 & $[ 0.64, 1.04]$ & 0.0000 \\
+CASH      & 996 & 0.56 & $[ 0.40, 0.72]$ & 0.0000 & 958 & 0.89 & $[ 0.65, 1.11]$ & 0.0000 \\
+\bottomrule
+\end{tabular}}
+\caption{Event-level bootstrap for walk-forward gate minus base on selected
+policy-trigger events in 2024--2025. Edge values are mean event-window return
+differences in percentage points.}
+\label{tab:event-bootstrap}
+\end{table*}
+
+\subsection{Ablation and Placebo Tests}
+
+Table~\ref{tab:ablation} reruns representative MR and CASH ablations under
+the same BacktestEngine T+1 next-open execution and ETF-cost setting used in
+the main table. These ablations use the fixed gate to isolate modules rather
+than retraining each ablated model. Raw LLM direction alone improves over the
+matched base, but remains far below the full gate. Removing cell accumulation
+weakens both MR and CASH, and placebo tests based on random policy dates,
+shuffled directions, or market-only triggers do not match the full policy gate.
+
+The market gate is not a monotone return booster in this 2024--2025 OOS
+window: disabling market confirmation raises return by taking a more
+aggressive positive-policy exposure. We therefore interpret market
+confirmation as a weak-market risk guard rather than as a module that must
+always maximize short-window return. The 2023H2 failure case below shows why
+this guard matters.
+
+\begin{table*}[t]
+\centering
+\begin{tabular}{llrrrr}
+\toprule
+Base & Variant & Total Ret. & Sharpe & MaxDD & Avg. Exp. \\
+\midrule
+MR & Base only & 4.01 & 0.46 & -13.47 & 0.49 \\
+MR & LLM policy only & 6.29 & 0.54 & -13.91 & 0.55 \\
+MR & Full fixed gate & 12.89 & 0.75 & -13.41 & 0.68 \\
+MR & w/o cell accumulation & 9.60 & 0.71 & -12.84 & 0.55 \\
+MR & w/o market confirmation & 13.53 & 0.77 & -13.91 & 0.72 \\
+MR & w/o short-cash gate & 10.66 & 0.67 & -14.70 & 0.71 \\
+MR & w/o novelty filter & 12.37 & 0.72 & -13.51 & 0.68 \\
+MR & random-fire placebo & 6.44 & 0.39 & -14.76 & 0.66 \\
+MR & direction-shuffle placebo & 7.04 & 0.45 & -14.82 & 0.64 \\
+MR & market-only placebo & 6.46 & 0.53 & -14.35 & 0.64 \\
+\midrule
+CASH & Base only & 0.00 & 0.00 & 0.00 & 0.00 \\
+CASH & LLM policy only & 2.59 & 0.33 & -3.05 & 0.07 \\
+CASH & Full fixed gate & 8.13 & 0.77 & -5.85 & 0.26 \\
+CASH & w/o cell accumulation & 3.96 & 0.80 & -3.16 & 0.11 \\
+CASH & w/o market confirmation & 10.31 & 0.91 & -7.04 & 0.36 \\
+CASH & w/o short-cash gate & 8.06 & 0.78 & -5.97 & 0.27 \\
+CASH & w/o novelty filter & 7.57 & 0.68 & -5.89 & 0.27 \\
+CASH & random-fire placebo & 4.49 & 0.37 & -6.28 & 0.28 \\
+CASH & direction-shuffle placebo & 5.57 & 0.60 & -6.09 & 0.24 \\
+CASH & market-only placebo & 2.45 & 0.44 & -3.93 & 0.18 \\
+\bottomrule
+\end{tabular}
+\caption{Ablation and placebo tests under the same T+1 next-open execution and
+ETF-cost setting as the main OOS table. The novelty filter is the renamed
+already-priced filter.}
+\label{tab:ablation}
+\end{table*}
+
+\subsection{Regime Analysis, Concentration, and Failure Cases}
+
+\textbf{Regime dependence.}
+Policy gains are regime-dependent. We label each sector-day as bull when the
+ETF is above its 60-day moving average and has positive 60-day return, bear
+when both conditions are negative, and sideways otherwise. In the signal
+replay, the walk-forward gate improves MR in bull states from 1.54 to 6.81 and
+in bear states from -1.33 to 5.10. DEFENSIVE improves from 4.14 to 10.51 in
+bull states and from -0.50 to 3.23 in bear states. CASH earns 5.38 in bull
+states and 3.65 in bear states. These results support a risk-aware
+interpretation: policy is not only a return accelerator in favorable markets,
+but also a semantic risk-control signal in weak markets.
+
+\textbf{Concentration.}
+The edge is economically meaningful but concentrated. Removing the highest
+edge-contributing day leaves the MR walk-forward edge at 16.55 points and the
+CASH edge at 16.17 points. Removing the top five days leaves MR at 5.54 and
+CASH at 6.21. Removing the top ten days erases most gains for MR and CASH.
+This is not a failure of the sparse-event hypothesis; it is the expected shape
+of policy-driven alpha, where the value clusters around rare policy windows.
+
+\textbf{2023H2 failure case.}
+The 2023H2 MR diagnostic shows the boundary condition. Training on 2023H1
+selected $H10,\lambda0.93,\mathrm{market}=off,\mathrm{short}=cash\_H$. On
+2023H2 this selected setting returned -5.46, worse than the MR base at -3.89.
+Turning market confirmation back on improved the result to -3.66, while a
+short-cash-only variant without positive boosts returned -2.45. Exposure
+diagnostics explain the pattern: positive boosts contributed -14.87 points
+under the market-off gate, while risk-off cash contributed +8.44 points. In
+weak markets, positive policy text can amplify noise without market
+confirmation, while negative-policy risk-off remains more robust.
+
+\subsection{Summary of Experimental Evidence}
+
+The experimental evidence supports three conclusions. First, policy text is
+not a dense daily market-timing signal; its value appears at selected
+event-window exposures. Second, raw LLM policy direction is insufficient. The
+edge comes from the execution structure: novelty filtering, external memory,
+and A-share-tradable risk-off cash, while market confirmation acts as a
+weak-market risk guard rather than a monotone return maximizer. Third, the
+main gains remain positive when both walk-forward parameter selection and OOS
+evaluation are performed under T+1 next-open fills and ETF costs.
+
+\section{Conclusion}
+
+This paper studies how policy documents can be converted into tradable
+A-share sector ETF signals under strict point-in-time and long-only execution
+constraints. The key idea is to treat policy text as sparse event memory
+rather than dense daily return forecasting. The proposed Parameterized Policy
+Gate separates LLM semantic interpretation from trading execution through
+novelty filtering, market confirmation, an external memory cell, and
+risk-aware cash execution for negative policy.
+
+The experiments show that policy value is real but concentrated. Under
+execution-aware walk-forward calibration, the policy gate improves all five
+matched no-policy bases on 2024--2025 OOS data. Event-level bootstrap tests
+show that gains appear on policy-triggered windows, while ablations and
+placebos show that raw LLM direction and market-only triggers do not explain
+the full result. The 2023H2 diagnostic also clarifies a boundary condition:
+positive policy text can amplify noise in weak markets, whereas negative
+policy is more robust as a risk-off signal.
+
+A current limitation is that the evidence is built on a policy-rich A-share
+sector ETF panel rather than on all industries or all tradable instruments.
+This scope is intentional for point-in-time validation, but it leaves open the
+question of how the framework transfers to broader equity universes, different
+policy source channels, and intraday timestamped policy releases. Extending
+the policy database and validating the gate under finer-grained release-time
+information are natural next steps.
+
+\bibliography{policy_gate_refs}
+
+\end{document}

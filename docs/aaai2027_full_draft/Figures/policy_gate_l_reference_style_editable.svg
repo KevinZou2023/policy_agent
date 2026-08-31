@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2050" height="760" viewBox="0 0 2050 760">
+  <title>PolicyGate-L teacher-guided SFT framework</title>
+  <desc>Editable vector overview of policy semantic encoding, market state aggregation, Fixed PolicyGate supervision, QLoRA training, and long-only ETF output.</desc>
+
+  <defs>
+    <marker id="arrow-black" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#1f2427"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#3d7e2f"/>
+    </marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#2363b3"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#d21d13"/>
+    </marker>
+    <style>
+      .hand { font-family: "Segoe Print", "Comic Sans MS", Arial, sans-serif; fill: #202427; }
+      .serif { font-family: Georgia, "Times New Roman", serif; fill: #202427; }
+      .small { font-size: 16px; }
+      .body { font-size: 19px; }
+      .heading { font-size: 27px; font-weight: 700; }
+      .line { fill: none; stroke: #1f2427; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+      .thin { fill: none; stroke: #1f2427; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      .green-line { fill: none; stroke: #3d7e2f; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+      .muted-green { fill: #f4faf1; stroke: #668b5d; stroke-width: 2; }
+      .soft-blue { fill: #eef6fb; stroke: #4f7ea6; stroke-width: 2; }
+      .soft-peach { fill: #fff3ed; stroke: #d28a73; stroke-width: 1.5; }
+      .soft-yellow { fill: #fff8dc; stroke: #7a6b35; stroke-width: 2; }
+      .soft-gray { fill: #f5f5f5; stroke: none; }
+    </style>
+  </defs>
+
+  <rect id="background" x="0" y="0" width="2050" height="760" fill="#ffffff"/>
+
+  <!-- Policy input card -->
+  <g id="policy-input-card">
+    <rect x="20" y="25" width="240" height="280" rx="32" fill="#f5f5f5"/>
+    <path d="M47 48 L66 57 L48 67 L52 58 Z" fill="#4c8c37" stroke="#2f7024" stroke-width="1.5"/>
+    <text x="78" y="70" class="hand heading" fill="#2f7024">Policy Input:</text>
+    <rect x="72" y="92" width="140" height="190" fill="#ffffff" stroke="#31373a" stroke-width="2"/>
+    <circle cx="142" cy="112" r="10" fill="#e1b22c" stroke="#ba2d24" stroke-width="1.5"/>
+    <circle cx="142" cy="112" r="7" fill="#c9211e"/>
+    <polygon points="142,106 143.8,110 148,110.3 144.7,113 145.8,117 142,114.7 138.2,117 139.3,113 136,110.3 140.2,110" fill="#ffd54a"/>
+    <line x1="92" y1="132" x2="192" y2="132" stroke="#e32624" stroke-width="4"/>
+    <line x1="106" y1="142" x2="178" y2="142" stroke="#e32624" stroke-width="3"/>
+    <g stroke="#93999d" stroke-width="1.3">
+      <line x1="88" y1="165" x2="196" y2="165"/><line x1="88" y1="175" x2="196" y2="175"/>
+      <line x1="88" y1="185" x2="196" y2="185"/><line x1="88" y1="195" x2="196" y2="195"/>
+      <line x1="88" y1="205" x2="196" y2="205"/><line x1="88" y1="215" x2="196" y2="215"/>
+      <line x1="88" y1="225" x2="196" y2="225"/><line x1="88" y1="235" x2="196" y2="235"/>
+    </g>
+    <line x1="92" y1="260" x2="192" y2="260" stroke="#e32624" stroke-width="3"/>
+  </g>
+
+  <!-- Frozen API LLM semantic encoder -->
+  <g id="api-llm-semantic-encoder">
+    <path d="M38 390 H250 L220 515 H68 Z" fill="#e5f4d8" stroke="#bfd5ad" stroke-width="2"/>
+    <text x="144" y="445" text-anchor="middle" class="serif" font-size="20px" font-weight="700">LLM</text>
+    <text x="144" y="474" text-anchor="middle" class="serif" font-size="19px" font-weight="700">Encoder</text>
+    <text id="encoder-snowflake" x="205" y="424" font-family="Segoe UI Symbol, Arial Unicode MS, sans-serif" font-size="32px" fill="#4c8c37">&#10052;</text>
+    <path d="M137 305 C137 338 118 350 137 375" class="green-line"/>
+    <polygon points="127,373 147,373 137,390" fill="#3d7e2f"/>
+  </g>
+
+  <!-- Clear encoder-to-feature chain -->
+  <g id="semantic-feature-stack">
+    <path d="M240 430 H288" class="line"/>
+    <polygon points="300,430 288,424 288,436" fill="#1f2427"/>
+
+    <g id="feature-direction-tradability">
+      <polygon points="390,75 475,120 390,165 305,120" fill="#ffffff" stroke="#454b4f" stroke-width="2"/>
+      <text x="390" y="114" text-anchor="middle" class="hand body">direction ·</text>
+      <text x="390" y="140" text-anchor="middle" class="hand body">tradability</text>
+    </g>
+    <g id="feature-conviction-horizon">
+      <polygon points="390,230 475,275 390,320 305,275" fill="#ffffff" stroke="#454b4f" stroke-width="2"/>
+      <text x="390" y="269" text-anchor="middle" class="hand body">conviction ·</text>
+      <text x="390" y="295" text-anchor="middle" class="hand body">horizon</text>
+    </g>
+    <g id="feature-digestion-rationale">
+      <polygon points="390,385 475,430 390,475 305,430" fill="#ffffff" stroke="#454b4f" stroke-width="2"/>
+      <text x="390" y="424" text-anchor="middle" class="hand body">digestion ·</text>
+      <text x="390" y="450" text-anchor="middle" class="hand body">rationale</text>
+    </g>
+
+    <path d="M390 385 V334" fill="none" stroke="#adb3b7" stroke-width="3" stroke-dasharray="8 7" opacity="0.75"/>
+    <polygon points="390,320 383,334 397,334" fill="#adb3b7"/>
+    <path d="M390 230 V179" fill="none" stroke="#adb3b7" stroke-width="3" stroke-dasharray="8 7" opacity="0.75"/>
+    <polygon points="390,165 383,179 397,179" fill="#adb3b7"/>
+  </g>
+
+  <!-- PIT semantic vectors -->
+  <g id="semantic-vectors">
+    <text x="510" y="112" class="hand body" fill="#3d7e2f">PIT</text>
+    <path d="M475 120 H565" class="line"/>
+    <polygon points="576,120 565,114 565,126" fill="#1f2427"/>
+    <rect x="580" y="95" width="38" height="72" class="muted-green"/>
+    <text x="630" y="138" class="hand" font-size="17px">d_t , &#964;_t</text>
+
+    <text x="510" y="267" class="hand body" fill="#3d7e2f">PIT</text>
+    <path d="M475 275 H565" class="line"/>
+    <polygon points="576,275 565,269 565,281" fill="#1f2427"/>
+    <rect x="580" y="250" width="38" height="72" class="muted-green"/>
+    <text x="630" y="293" class="hand" font-size="17px">c_t , h_t</text>
+
+    <text x="510" y="422" class="hand body" fill="#3d7e2f">PIT</text>
+    <path d="M475 430 H565" class="line"/>
+    <polygon points="576,430 565,424 565,436" fill="#1f2427"/>
+    <rect x="580" y="405" width="38" height="72" class="muted-green"/>
+    <text x="630" y="448" class="hand" font-size="17px">r_t</text>
+
+    <text x="598" y="220" text-anchor="middle" class="hand heading">+</text>
+    <text x="598" y="375" text-anchor="middle" class="hand heading">+</text>
+
+    <path id="semantic-brace" d="M700 95 C726 95 726 122 726 145 V240 C726 270 742 282 758 288 C742 294 726 306 726 336 V430 C726 455 726 477 700 477" class="line"/>
+    <path d="M758 288 H782" class="line"/>
+  </g>
+
+  <!-- Enlarged market/base/gate-state panel -->
+  <g id="market-base-gate-state-panel">
+    <rect x="315" y="520" width="430" height="225" rx="22" fill="#f2faee" stroke="#2f4932" stroke-width="2"/>
+    <text x="530" y="553" text-anchor="middle" class="hand heading">Market / Base / Gate State</text>
+    <line x1="330" y1="565" x2="730" y2="565" stroke="#73a269" stroke-width="1.5"/>
+
+    <text x="530" y="590" text-anchor="middle" class="hand body" font-weight="700">Market Context</text>
+    <text x="530" y="615" text-anchor="middle" class="hand small">returns · relative returns · MA20 · volatility</text>
+    <line x1="330" y1="628" x2="730" y2="628" stroke="#73a269" stroke-width="1.5"/>
+
+    <text x="530" y="652" text-anchor="middle" class="hand body" font-weight="700">Base Strategy</text>
+    <text x="530" y="676" text-anchor="middle" class="hand small">base name · current exposure</text>
+    <line x1="330" y1="687" x2="730" y2="687" stroke="#73a269" stroke-width="1.5"/>
+
+    <text x="530" y="711" text-anchor="middle" class="hand body" font-weight="700">Gate Memory</text>
+    <text x="530" y="734" text-anchor="middle" class="hand small">state_before · hard/cash remaining</text>
+  </g>
+
+  <!-- One unambiguous merge path -->
+  <g id="market-semantic-merge">
+    <path d="M745 610 H782 V288" class="line"/>
+    <text x="752" y="505" class="hand" font-size="24px" font-weight="700">+</text>
+    <circle cx="782" cy="288" r="5" fill="#1f2427"/>
+    <path d="M787 288 H805" class="line" marker-end="url(#arrow-black)"/>
+  </g>
+
+  <!-- Fixed PolicyGate teacher -->
+  <g id="fixed-policygate-teacher">
+    <rect x="810" y="195" width="82" height="255" class="soft-yellow"/>
+    <g transform="translate(851 322) rotate(90)">
+      <text x="0" y="-8" text-anchor="middle" class="serif heading">Fixed PolicyGate</text>
+      <text x="0" y="22" text-anchor="middle" class="serif heading">Teacher</text>
+    </g>
+  </g>
+
+  <!-- Teacher labels, including example INSIDE the frame -->
+  <g id="teacher-labels">
+    <text x="1048" y="220" text-anchor="middle" class="hand heading" fill="#3d7e2f">Teacher Labels</text>
+    <rect x="945" y="235" width="215" height="240" class="muted-green"/>
+    <line x1="945" y1="290" x2="1160" y2="290" stroke="#445149" stroke-width="1.5"/>
+    <line x1="945" y1="345" x2="1160" y2="345" stroke="#445149" stroke-width="1.5"/>
+    <line x1="945" y1="400" x2="1160" y2="400" stroke="#445149" stroke-width="1.5"/>
+    <text x="1052" y="270" text-anchor="middle" class="hand body">gate decision</text>
+    <text x="1052" y="325" text-anchor="middle" class="hand body">next state</text>
+    <text x="1052" y="380" text-anchor="middle" class="hand body">target exposure</text>
+    <text x="1052" y="428" text-anchor="middle" class="hand small" fill="#3d7e2f">admit · state=0.0000</text>
+    <text x="1052" y="453" text-anchor="middle" class="hand small" fill="#3d7e2f">w_t=0.3672</text>
+
+    <path d="M892 260 H935" class="line" marker-end="url(#arrow-black)"/>
+    <path d="M892 320 H935" class="line" marker-end="url(#arrow-black)"/>
+    <path d="M892 380 H935" class="line" marker-end="url(#arrow-black)"/>
+  </g>
+
+  <!-- Teacher labels construct SFT sample -->
+  <path id="labels-to-sft" d="M1052 475 V620 H1125" class="line" marker-end="url(#arrow-black)"/>
+
+  <!-- QLoRA training area -->
+  <g id="qlora-heading">
+    <text x="1365" y="65" text-anchor="middle" class="serif heading">QLoRA Supervised Fine-Tuning</text>
+  </g>
+
+  <g id="lora-adapters">
+    <rect x="1220" y="90" width="255" height="62" class="soft-peach"/>
+    <text x="1340" y="130" text-anchor="middle" class="hand heading">LoRA Adapter</text>
+    <path d="M1468 127 C1458 116 1465 105 1455 96 C1458 113 1444 115 1448 131 C1451 143 1467 145 1471 133 C1474 126 1471 119 1467 114 C1469 120 1464 125 1468 127 Z" fill="#d21d13"/>
+
+    <rect x="1220" y="165" width="255" height="62" class="soft-peach"/>
+    <text x="1340" y="205" text-anchor="middle" class="hand heading">LoRA Adapter</text>
+    <path d="M1468 202 C1458 191 1465 180 1455 171 C1458 188 1444 190 1448 206 C1451 218 1467 220 1471 208 C1474 201 1471 194 1467 189 C1469 195 1464 200 1468 202 Z" fill="#d21d13"/>
+
+    <text x="1540" y="132" text-anchor="middle" class="serif" font-size="14px" fill="#d21d13">completion-only</text>
+    <text x="1540" y="151" text-anchor="middle" class="serif" font-size="14px" fill="#d21d13">loss</text>
+    <path d="M1510 185 C1542 168 1572 172 1592 190" fill="none" stroke="#d21d13" stroke-width="4"/>
+    <polygon points="1606,196 1589,199 1594,183" fill="#d21d13"/>
+  </g>
+
+  <g id="qwen-frozen-layers">
+    <text x="1335" y="270" text-anchor="middle" class="hand heading">+</text>
+    <rect x="1215" y="300" width="42" height="82" fill="#ffffff" stroke="#1f2427" stroke-width="4"/>
+    <rect x="1350" y="300" width="42" height="82" fill="#ffffff" stroke="#1f2427" stroke-width="4"/>
+    <rect x="1445" y="300" width="42" height="82" fill="#fffdf1" stroke="#1f2427" stroke-width="4" stroke-dasharray="12 8"/>
+    <text x="1305" y="350" class="hand heading">...</text>
+    <line x1="1236" y1="410" x2="1236" y2="398" class="line"/>
+    <polygon points="1236,385 1230,398 1242,398" fill="#1f2427"/>
+    <line x1="1371" y1="410" x2="1371" y2="398" class="line"/>
+    <polygon points="1371,385 1365,398 1377,398" fill="#1f2427"/>
+    <line x1="1466" y1="410" x2="1466" y2="398" class="line"/>
+    <polygon points="1466,385 1460,398 1472,398" fill="#1f2427"/>
+  </g>
+
+  <g id="qwen-base-model">
+    <rect x="1188" y="420" width="340" height="98" rx="4" class="soft-blue"/>
+    <text x="1350" y="463" text-anchor="middle" class="hand heading">Qwen2.5-7B Base</text>
+    <text x="1350" y="498" text-anchor="middle" class="hand heading">4-bit · Frozen</text>
+    <text id="qwen-snowflake" x="1480" y="485" font-family="Segoe UI Symbol, Arial Unicode MS, sans-serif" font-size="34px" fill="#2363b3">&#10052;</text>
+  </g>
+
+  <g id="sft-sample-card">
+    <rect x="1125" y="555" width="445" height="165" rx="30" fill="#f5f5f5"/>
+    <path d="M1152 580 L1172 590 L1153 600 L1157 591 Z" fill="#2363b3" stroke="#1b5497" stroke-width="1.5"/>
+    <text x="1190" y="605" class="hand heading" fill="#2363b3">SFT Sample:</text>
+    <text x="1160" y="650" class="hand body" fill="#555b5f">User: semantics + market/base/state</text>
+    <text x="1160" y="688" class="hand body" fill="#555b5f">Assistant: teacher JSON</text>
+    <line x1="1350" y1="555" x2="1350" y2="532" stroke="#2363b3" stroke-width="4"/>
+    <polygon points="1350,520 1343,534 1357,534" fill="#2363b3"/>
+  </g>
+
+  <!-- PolicyGate-L output card -->
+  <g id="policygate-output-card">
+    <rect x="1610" y="80" width="415" height="290" rx="32" fill="#f5f5f5"/>
+    <path d="M1642 105 L1661 114 L1643 124 L1647 115 Z" fill="#d21d13" stroke="#a50e09" stroke-width="1.5"/>
+    <text x="1680" y="132" class="hand heading" fill="#c91611">PolicyGate-L Output:</text>
+    <text x="1648" y="195" class="hand" font-size="21px" fill="#555b5f">admission · action · confidence</text>
+    <text x="1648" y="245" class="hand" font-size="21px" fill="#555b5f">next gate state</text>
+    <text x="1648" y="295" class="hand" font-size="21px" fill="#555b5f">target exposure  w_t &#8712; [0,1]</text>
+    <text x="1648" y="345" class="hand" font-size="21px" fill="#555b5f">T+1 next-open · ETF costs</text>
+  </g>
+
+  <!-- Legend -->
+  <g id="legend">
+    <path d="M1695 455 C1685 444 1692 433 1682 424 C1685 441 1671 443 1675 459 C1678 471 1694 473 1698 461 C1701 454 1698 447 1694 442 C1696 448 1691 453 1695 455 Z" fill="#d21d13"/>
+    <text x="1730" y="457" class="serif body">Trainable LoRA</text>
+
+    <text x="1676" y="522" font-family="Segoe UI Symbol, Arial Unicode MS, sans-serif" font-size="29px" fill="#2363b3">&#10052;</text>
+    <text x="1730" y="517" class="serif body" fill="#2363b3">Frozen Qwen Base</text>
+
+    <text x="1676" y="577" font-family="Segoe UI Symbol, Arial Unicode MS, sans-serif" font-size="29px" fill="#4c8c37">&#10052;</text>
+    <text x="1730" y="572" class="serif body" fill="#2f7024">Frozen LLM Encoder</text>
+
+    <text x="1680" y="630" class="hand heading">+</text>
+    <text x="1730" y="630" class="serif body">Concatenate</text>
+  </g>
+</svg>
